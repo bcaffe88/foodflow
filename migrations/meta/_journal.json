@@ -15,6 +15,20 @@
       "when": 1764448860610,
       "tag": "0001_talented_risque",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796060598085,
+      "tag": "0002_add_kitchen_staff_role",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796061578870,
+      "tag": "0003_add_kitchen_staff_table",
+      "breakpoints": true
     }
   ]
 }
