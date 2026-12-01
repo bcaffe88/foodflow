@@ -69,7 +69,7 @@ export default function OrderPlacementPage() {
 
       // If payment is card/pix, go to checkout
       if (paymentMethod === "card" || paymentMethod === "pix") {
-        navigate(`/checkout?orderId=${order.id}&total=${total}&customerName=${encodeURIComponent(customerName)}&customerPhone=${encodeURIComponent(customerPhone)}&paymentMethod=${paymentMethod}&restaurantId=${restaurantId}`);
+        navigate(`/checkout?orderId=${encodeURIComponent(order.id)}&tenantId=${encodeURIComponent(restaurantId)}`);
       } else {
         // If cash, confirm order and open WhatsApp IMMEDIATELY
         const result = await apiRequest("POST", "/api/orders/confirm-with-whatsapp", {

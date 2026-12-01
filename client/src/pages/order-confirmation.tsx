@@ -1,16 +1,16 @@
 import { useLocation } from "wouter";
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { CheckCircle, MapPin, Phone, Clock, MessageCircle, ArrowLeft } from "lucide-react";
+import { CheckCircle, MapPin, Phone, Clock, ArrowLeft } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/api";
 
 interface OrderDetails {
   id: string;
-  customerName: string;
-  customerPhone: string;
-  deliveryAddress: string;
+  customerName?: string;
+  customerPhone?: string;
+  deliveryAddress?: string;
   total: string;
   subtotal?: string;
   deliveryFee?: string;
@@ -29,63 +29,18 @@ export default function OrderConfirmationPage() {
   const [orderId, setOrderId] = useState("");
   const [orderDetails, setOrderDetails] = useState<OrderDetails | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [whatsappUrl, setWhatsappUrl] = useState("");
-  const [whatsappOpened, setWhatsappOpened] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(location[0].split("?")[1]);
     const id = params.get("orderId");
-    const confirmed = params.get("confirmed") === "true";
-    const customerName = params.get("customerName");
-    const customerPhone = params.get("customerPhone");
-    const paymentMethod = params.get("paymentMethod");
     
     if (id) {
       setOrderId(id);
       loadOrderDetails(id);
-      
-      // If payment was confirmed, trigger WhatsApp confirmation
-      if (confirmed && customerName && customerPhone && paymentMethod) {
-        handlePaymentConfirmation(id, customerName, customerPhone, paymentMethod);
-      }
     } else {
       setIsLoading(false);
     }
   }, []);
-
-  // Auto-open WhatsApp quando URL está pronta
-  useEffect(() => {
-    if (whatsappUrl && !whatsappOpened) {
-      // Aguardar um pouco para a página renderizar completamente
-      const timer = setTimeout(() => {
-        window.open(whatsappUrl, "_blank");
-        setWhatsappOpened(true);
-      }, 100);
-      return () => clearTimeout(timer);
-    }
-  }, [whatsappUrl, whatsappOpened]);
-
-  const handlePaymentConfirmation = async (id: string, customerName: string, customerPhone: string, paymentMethod: string) => {
-    try {
-      const params = new URLSearchParams(location[0].split("?")[1]);
-      const restaurantId = params.get("restaurantId") || orderDetails?.tenantId || "";
-      
-      const result = await apiRequest("POST", "/api/orders/confirm-with-whatsapp", {
-        orderId: id,
-        customerName,
-        customerPhone,
-        paymentMethod,
-        restaurantId,
-      });
-      
-      // Open WhatsApp with restaurant link via useEffect (single source of truth)
-      if (result?.waLink) {
-        setWhatsappUrl(result.waLink);
-      }
-    } catch (error) {
-      console.error("Payment confirmation error:", error);
-    }
-  };
 
   const loadOrderDetails = async (id: string) => {
     try {
@@ -106,10 +61,6 @@ export default function OrderConfirmationPage() {
         tenantId: order.tenantId,
       });
 
-      // Format WhatsApp message and get restaurant WhatsApp number
-      if (order.tenantId) {
-        await formatAndPrepareWhatsApp(order);
-      }
     } catch (error) {
       // Usar dados padrão em caso de erro
       setOrderDetails({
@@ -122,31 +73,6 @@ export default function OrderConfirmationPage() {
       });
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  const formatAndPrepareWhatsApp = async (order: any) => {
-    try {
-      // Already handled by backend confirm-with-whatsapp endpoint
-      // This is just fallback/backup
-      if (!whatsappUrl) {
-        const params = new URLSearchParams(location[0].split("?")[1]);
-        const restaurantId = params.get("restaurantId") || order.tenantId;
-        
-        const result = await apiRequest("POST", "/api/orders/confirm-with-whatsapp", {
-          orderId: order.id,
-          customerName: order.customerName,
-          customerPhone: order.customerPhone,
-          paymentMethod: order.paymentMethod,
-          restaurantId,
-        });
-        
-        if (result?.waLink) {
-          setWhatsappUrl(result.waLink);
-        }
-      }
-    } catch (error) {
-      console.error("Failed to format WhatsApp message:", error);
     }
   };
 
@@ -189,21 +115,25 @@ export default function OrderConfirmationPage() {
               </div>
 
               <div className="border-t pt-4 md:pt-6 space-y-3 md:space-y-4">
-                <div className="flex gap-2 md:gap-3">
-                  <Phone className="w-4 md:w-5 h-4 md:h-5 text-primary flex-shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-xs md:text-sm text-muted-foreground">Telefone</p>
-                    <p className="font-medium text-xs md:text-sm">{orderDetails.customerPhone}</p>
+                {orderDetails.customerPhone && (
+                  <div className="flex gap-2 md:gap-3">
+                    <Phone className="w-4 md:w-5 h-4 md:h-5 text-primary flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs md:text-sm text-muted-foreground">Telefone</p>
+                      <p className="font-medium text-xs md:text-sm">{orderDetails.customerPhone}</p>
+                    </div>
                   </div>
-                </div>
+                )}
 
-                <div className="flex gap-2 md:gap-3">
-                  <MapPin className="w-4 md:w-5 h-4 md:h-5 text-primary flex-shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-xs md:text-sm text-muted-foreground">Endereço de Entrega</p>
-                    <p className="font-medium text-xs md:text-sm">{orderDetails.deliveryAddress}</p>
+                {orderDetails.deliveryAddress && (
+                  <div className="flex gap-2 md:gap-3">
+                    <MapPin className="w-4 md:w-5 h-4 md:h-5 text-primary flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs md:text-sm text-muted-foreground">Endereço de Entrega</p>
+                      <p className="font-medium text-xs md:text-sm">{orderDetails.deliveryAddress}</p>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div className="flex gap-2 md:gap-3">
                   <Clock className="w-4 md:w-5 h-4 md:h-5 text-primary flex-shrink-0 mt-0.5" />
@@ -225,18 +155,6 @@ export default function OrderConfirmationPage() {
             <div className="bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-md p-3 md:p-4">
               <p className="text-xs md:text-sm text-blue-900 dark:text-blue-100">Confirmação enviada para WhatsApp do restaurante</p>
             </div>
-
-            {whatsappUrl && (
-              <Button
-                variant="default"
-                className="w-full text-xs md:text-sm"
-                onClick={() => { window.open(whatsappUrl, "_blank"); setWhatsappOpened(true); }}
-                data-testid="button-open-whatsapp"
-              >
-                <MessageCircle className="w-3 md:w-4 h-3 md:h-4 mr-2" />
-                Confirmar no WhatsApp
-              </Button>
-            )}
 
             <Button
               variant="outline"

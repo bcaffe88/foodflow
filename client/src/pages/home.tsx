@@ -35,6 +35,7 @@ interface StorefrontTenant {
   phone: string;
   address: string;
   whatsappPhone: string;
+  deliveryFeeCustomer?: string | number;
 }
 
 function StorefrontView({ slug }: { slug: string }) {
@@ -48,7 +49,7 @@ function StorefrontView({ slug }: { slug: string }) {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState("stripe");
+  const [paymentMethod, setPaymentMethod] = useState("pix");
   const [deliveryType, setDeliveryType] = useState("delivery");
   const [loading, setLoading] = useState(true);
   const [dataLoaded, setDataLoaded] = useState(false);
@@ -151,7 +152,9 @@ function StorefrontView({ slug }: { slug: string }) {
   };
 
   const subtotal = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const deliveryFee = 5.0;
+  const configuredFeeValue = Number(tenant?.deliveryFeeCustomer ?? 0);
+  const configuredDeliveryFee = Number.isFinite(configuredFeeValue) && configuredFeeValue >= 0 ? configuredFeeValue : 0;
+  const deliveryFee = deliveryType === "delivery" ? configuredDeliveryFee : 0;
   const total = subtotal + deliveryFee;
 
   interface CheckoutData {
@@ -176,13 +179,18 @@ function StorefrontView({ slug }: { slug: string }) {
         addressLatitude: data.addressLatitude,
         addressLongitude: data.addressLongitude,
         orderNotes: data.orderNotes,
-        items: cartItems,
+        items: cartItems.map(({ productId, quantity, notes, selectedSize, size }) => ({
+          productId,
+          quantity,
+          notes,
+          selectedSize,
+          size,
+        })),
         deliveryFee: data.deliveryFee,
         subtotal: data.subtotal,
         total: data.total,
         paymentMethod: paymentMethod,
         deliveryType: deliveryType,
-        paymentIntentId: (data as any).paymentIntentId,
       });
 
       // Limpar carrinho
@@ -191,8 +199,8 @@ function StorefrontView({ slug }: { slug: string }) {
       setCartOpen(false);
 
       // Se Stripe, ir para checkout para pagamento
-      if (paymentMethod === "stripe") {
-        navigate(`/checkout?orderId=${order.id}&total=${data.total}`);
+      if (["stripe", "card", "pix_stripe"].includes(paymentMethod)) {
+        navigate(`/checkout?orderId=${encodeURIComponent(order.id)}&tenantSlug=${encodeURIComponent(slug)}`);
       } else {
         // Se PIX ou dinheiro, ir direto para confirmação (sem pagamento)
         navigate(`/order-confirmation?orderId=${order.id}`);
@@ -201,12 +209,8 @@ function StorefrontView({ slug }: { slug: string }) {
       setPaymentMethod("pix");
       setDeliveryType("delivery");
     } catch (error) {
-      toast({
-        title: "Erro",
-        description: "Falha ao processar pedido. Tente novamente.",
-        variant: "destructive",
-      });
       setIsProcessingPayment(false);
+      throw error;
     }
   };
 
@@ -273,6 +277,7 @@ function StorefrontView({ slug }: { slug: string }) {
         open={cartOpen}
         onOpenChange={setCartOpen}
         items={cartItems}
+        deliveryFee={deliveryFee}
         onUpdateQuantity={handleUpdateQuantity}
         onRemoveItem={(productId: string) => setCartItems(prev => prev.filter(item => item.productId !== productId))}
         onCheckout={() => { setCartOpen(false); setCheckoutOpen(true); }}
@@ -282,6 +287,7 @@ function StorefrontView({ slug }: { slug: string }) {
         onOpenChange={setCheckoutOpen}
         items={cartItems}
         total={total}
+        deliveryFee={configuredDeliveryFee}
         paymentMethod={paymentMethod}
         onPaymentMethodChange={setPaymentMethod}
         deliveryType={deliveryType}

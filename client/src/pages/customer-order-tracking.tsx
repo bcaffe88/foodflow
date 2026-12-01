@@ -88,9 +88,8 @@ export default function CustomerOrderTracking() {
     try {
       if (!params?.id) return;
       const orderData = await apiRequest("GET", `/api/orders/${params.id}`);
-      const itemsData = await apiRequest("GET", `/api/orders/${params.id}/items`);
       setOrder(orderData);
-      setOrderItems(itemsData);
+      setOrderItems(Array.isArray(orderData.items) ? orderData.items : []);
     } catch (error) {
       toast({ title: "Erro", description: "Falha ao carregar pedido", variant: "destructive" });
     } finally {
@@ -101,9 +100,9 @@ export default function CustomerOrderTracking() {
   const loadDriverLocation = async () => {
     try {
       if (!order?.driverId) return;
-      const driverData = await apiRequest("GET", `/api/drivers/${order.driverId}`);
-      if (driverData?.currentLatitude && driverData?.currentLongitude) {
-        const loc = { lat: Number(driverData.currentLatitude), lng: Number(driverData.currentLongitude) };
+      const driverData = await apiRequest("GET", `/api/driver/location/${order.driverId}?orderId=${encodeURIComponent(order.id)}`);
+      if (driverData?.latitude !== undefined && driverData?.longitude !== undefined) {
+        const loc = { lat: Number(driverData.latitude), lng: Number(driverData.longitude) };
         setDriverLocation(loc);
         
         // Update map marker if map exists
@@ -186,7 +185,7 @@ export default function CustomerOrderTracking() {
       <main className="flex-1 max-w-3xl mx-auto w-full px-4 py-6 md:py-8">
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-4 md:space-y-6">
           {/* Live Map - Show when out for delivery */}
-          {order?.status === "out_for_delivery" && (
+          {order?.status === "out_for_delivery" && order.driverId && order.addressLatitude && order.addressLongitude && (
             <Card className="overflow-hidden">
               <div 
                 ref={mapRef}
@@ -234,7 +233,7 @@ export default function CustomerOrderTracking() {
         </Card>
 
         {/* Delivery Info */}
-        {order.deliveryType === "delivery" && (
+        {order.deliveryType === "delivery" && order.deliveryAddress && (
           <Card className="p-4 md:p-6">
             <h2 className="font-bold mb-3 md:mb-4 flex items-center gap-2 text-sm md:text-base">
               <MapPin className="h-4 w-4" />
@@ -279,11 +278,11 @@ export default function CustomerOrderTracking() {
           <div className="space-y-2 md:space-y-3">
             <div className="flex justify-between text-xs md:text-sm">
               <span className="text-muted-foreground">Subtotal</span>
-              <span>R$ {(Number(order.total) * 0.85).toFixed(2)}</span>
+              <span>R$ {Number(order.subtotal || 0).toFixed(2)}</span>
             </div>
             <div className="flex justify-between text-xs md:text-sm">
               <span className="text-muted-foreground">Taxa de Entrega</span>
-              <span>R$ {(Number(order.total) * 0.15).toFixed(2)}</span>
+              <span>R$ {Number(order.deliveryFee || 0).toFixed(2)}</span>
             </div>
             <div className="flex justify-between font-bold text-sm md:text-base border-t pt-2 md:pt-3" data-testid="text-total">
               <span>Total</span>

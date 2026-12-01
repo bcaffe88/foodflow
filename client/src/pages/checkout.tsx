@@ -7,48 +7,21 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/api";
-import { AddressSelector } from "@/components/address-selector";
-import { CreditCard, ArrowLeft, MapPin } from "lucide-react";
-
-const stripePromise = import.meta.env.VITE_STRIPE_PUBLIC_KEY
-  ? loadStripe(import.meta.env.VITE_STRIPE_PUBLIC_KEY)
-  : Promise.resolve(null);
+import { CreditCard, ArrowLeft } from "lucide-react";
 
 function CheckoutForm({
   clientSecret,
   orderId,
+  paymentMethod,
 }: {
   clientSecret: string;
   orderId: string;
+  paymentMethod: string;
 }) {
   const stripe = useStripe();
   const elements = useElements();
   const { toast } = useToast();
-  const [, navigate] = useLocation();
   const [isLoading, setIsLoading] = useState(false);
-  const [selectedAddress, setSelectedAddress] = useState<any>(null);
-
-  const handleAddressSelect = async (address: any) => {
-    try {
-      await apiRequest("PATCH", `/api/orders/${orderId}/update`, {
-        deliveryAddress: address.address,
-        addressLatitude: address.latitude,
-        addressLongitude: address.longitude,
-        addressReference: address.reference,
-      });
-      setSelectedAddress(address);
-      toast({
-        title: "Endereço salvo",
-        description: "Localização confirmada para entrega",
-      });
-    } catch (error) {
-      toast({
-        title: "Erro",
-        description: "Falha ao salvar endereço",
-        variant: "destructive",
-      });
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,29 +30,13 @@ function CheckoutForm({
       return;
     }
 
-    if (!selectedAddress) {
-      toast({
-        title: "Endereço obrigatório",
-        description: "Por favor, selecione um endereço de entrega",
-        variant: "destructive",
-      });
-      return;
-    }
-
     setIsLoading(true);
 
     try {
-      // Get customer info from URL params
-      const params = new URLSearchParams(window.location.search);
-      const customerName = params.get("customerName") || "Cliente";
-      const customerPhone = params.get("customerPhone") || "";
-      const paymentMethod = params.get("paymentMethod") || "card";
-      const restaurantId = params.get("restaurantId") || "";
-
       const { error } = await stripe.confirmPayment({
         elements,
         confirmParams: {
-          return_url: `${window.location.origin}/order-confirmation?orderId=${orderId}&customerName=${encodeURIComponent(customerName)}&customerPhone=${encodeURIComponent(customerPhone)}&paymentMethod=${paymentMethod}&restaurantId=${restaurantId}&confirmed=true`,
+          return_url: `${window.location.origin}/order-confirmation?orderId=${encodeURIComponent(orderId)}&confirmed=true`,
         },
       });
 
@@ -104,25 +61,7 @@ function CheckoutForm({
   return (
     <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4 md:space-y-6">
       <div className="space-y-2">
-        <label className="text-xs sm:text-sm font-medium flex items-center gap-2">
-          <MapPin className="h-3 sm:h-4 w-3 sm:w-4 flex-shrink-0" />
-          <span>Endereço de Entrega</span>
-        </label>
-        <div className="w-full overflow-x-hidden">
-          <AddressSelector
-            onAddressSelect={handleAddressSelect}
-            placeholder="Digite seu endereço..."
-            value={selectedAddress?.address || ""}
-            data-testid="input-address"
-          />
-        </div>
-        {selectedAddress && (
-          <p className="text-xs sm:text-sm text-green-600 mt-1 sm:mt-2" data-testid="status-address-confirmed">✓ Endereço confirmado</p>
-        )}
-      </div>
-      
-      <div className="space-y-2">
-        <label className="text-xs sm:text-sm font-medium block">Dados do Cartão</label>
+        <label className="text-xs sm:text-sm font-medium block">{paymentMethod === "pix" || paymentMethod === "pix_stripe" ? "Pagamento por PIX" : "Dados do Cartão"}</label>
         <div className="w-full overflow-x-hidden">
           <PaymentElement />
         </div>
@@ -131,10 +70,10 @@ function CheckoutForm({
       <Button
         type="submit"
         className="w-full text-xs sm:text-sm py-2 sm:py-3"
-        disabled={!stripe || !elements || isLoading || !selectedAddress}
+        disabled={!stripe || !elements || isLoading}
         data-testid="button-pay"
       >
-        {isLoading ? "Processando..." : "Confirmar Pagamento"}
+        {isLoading ? "Processando..." : paymentMethod === "pix" || paymentMethod === "pix_stripe" ? "Gerar PIX" : "Confirmar Pagamento"}
       </Button>
     </form>
   );
@@ -144,26 +83,21 @@ export default function CheckoutPage() {
   const location = useLocation();
   const [, navigate] = useLocation();
   const [clientSecret, setClientSecret] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("card");
+  const [stripePromise, setStripePromise] = useState<Promise<any> | null>(null);
   const [orderId, setOrderId] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const { toast } = useToast();
 
   useEffect(() => {
-    // Verificar autenticação
-    const token = localStorage.getItem("accessToken");
-    if (!token) {
-      toast({ title: "Erro", description: "Faça login para continuar", variant: "destructive" });
-      navigate("/login");
-      return;
-    }
-
     const params = new URLSearchParams(location[0].split("?")[1]);
     const orderIdParam = params.get("orderId");
-    const totalParam = params.get("total");
+    const tenantSlug = params.get("tenantSlug");
+    const tenantId = params.get("tenantId");
 
-    if (orderIdParam && totalParam) {
+    if (orderIdParam && (tenantSlug || tenantId)) {
       setOrderId(orderIdParam);
-      createPaymentIntent(orderIdParam, parseFloat(totalParam));
+      createPaymentIntent(orderIdParam, tenantSlug, tenantId);
     } else {
       setIsLoading(false);
     }
@@ -173,22 +107,34 @@ export default function CheckoutPage() {
     navigate("/");
   };
 
-  const createPaymentIntent = async (orderId: string, amount: number) => {
+  const createPaymentIntent = async (orderId: string, tenantSlug: string | null, tenantId: string | null) => {
     try {
+      let resolvedSlug = tenantSlug;
+      if (!resolvedSlug && tenantId) {
+        const tenant = await apiRequest("GET", `/api/tenants/${encodeURIComponent(tenantId)}`);
+        resolvedSlug = tenant?.slug || null;
+      }
+      if (!resolvedSlug) throw new Error("Restaurante não encontrado para iniciar o pagamento.");
+      const keyResponse = await fetch(`/api/storefront/${encodeURIComponent(resolvedSlug)}/stripe-key`);
+      if (!keyResponse.ok) throw new Error("Não foi possível carregar a configuração de pagamento do restaurante.");
+      const { publicKey } = await keyResponse.json();
+      if (!publicKey) throw new Error("O restaurante ainda não configurou pagamentos com cartão.");
+      setStripePromise(loadStripe(publicKey));
+
       const response = await apiRequest("POST", "/api/payments/create-intent", {
         orderId,
-        amount,
-        paymentMethods: ["card"],
       });
 
-      setClientSecret(response.clientSecret || `pi_mock_${Date.now()}`);
+      if (!response?.clientSecret) throw new Error("O serviço não retornou uma sessão de pagamento válida.");
+      setClientSecret(response.clientSecret);
+      setPaymentMethod(response.paymentMethod || "card");
     } catch (error) {
       console.error("Payment intent error:", error);
       toast({
-        title: "Aviso",
-        description: "Usando modo de pagamento simplificado",
+        title: "Erro no pagamento",
+        description: error instanceof Error ? error.message : "Não foi possível iniciar o pagamento.",
+        variant: "destructive",
       });
-      setClientSecret(`pi_mock_${Date.now()}`);
     } finally {
       setIsLoading(false);
     }
@@ -245,7 +191,7 @@ export default function CheckoutPage() {
               stripe={stripePromise}
               options={{ clientSecret }}
             >
-              <CheckoutForm clientSecret={clientSecret} orderId={orderId} />
+              <CheckoutForm clientSecret={clientSecret} orderId={orderId} paymentMethod={paymentMethod} />
             </Elements>
           </Card>
         </motion.div>
