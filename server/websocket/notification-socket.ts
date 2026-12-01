@@ -1,7 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import { Server } from "http";
 import { log } from "../logger";
-import jwt from "jsonwebtoken";
+import { verifyToken } from "../auth/jwt";
 
 interface NotificationConnection {
   userId: string;
@@ -31,9 +31,8 @@ export class NotificationSocketManager {
     this.wss = new WebSocketServer({ 
       server, 
       path: "/ws",
-      // CORS for WebSocket connections
+      handleProtocols: (protocols) => protocols.has("foodflow.v1") ? "foodflow.v1" : false,
       verifyClient: ({ origin, req }, callback) => {
-        // Allow all origins in development
         callback(true);
       }
     });
@@ -56,10 +55,14 @@ export class NotificationSocketManager {
         const url = new URL(req.url || "", "http://localhost");
         const userId = url.searchParams.get("userId");
         const userType = url.searchParams.get("type");
-        const token = url.searchParams.get("token");
-        let tenantId = url.searchParams.get("tenantId") || undefined;
+        const requestedTenantId = url.searchParams.get("tenantId") || undefined;
+        const protocolHeader = req.headers["sec-websocket-protocol"];
+        const offeredProtocols = (Array.isArray(protocolHeader) ? protocolHeader.join(",") : protocolHeader || "")
+          .split(",").map((value) => value.trim());
+        const tokenProtocol = offeredProtocols.find((value) => value.startsWith("auth."));
+        const token = tokenProtocol?.slice("auth.".length);
 
-        log(`[NotificationSocket] 🔗 Incoming connection: userId=${userId}, type=${userType}, token=${token ? '✓' : '✗'}`);
+        log(`[NotificationSocket] Conexão recebida: userId=${userId}, type=${userType}, token=${token ? 'presente' : 'ausente'}`);
 
         if (!userId || !userType) {
           log(`[NotificationSocket] ❌ Missing params: userId=${userId}, type=${userType}`);
@@ -68,16 +71,19 @@ export class NotificationSocketManager {
           return;
         }
 
-        // Verify token if provided
-        if (token) {
-          try {
-            const decoded = jwt.verify(token, process.env.JWT_SECRET || "secret") as any;
-            tenantId = decoded.tenantId;
-            log(`[NotificationSocket] ✅ Token verified, tenantId: ${tenantId}`);
-          } catch (error) {
-            log(`[NotificationSocket] ⚠️ Token verification failed: ${error}`);
-            // Don't close - allow fallback
-          }
+        const decoded = token ? verifyToken(token) : null;
+        const authenticatedUserId = decoded?.userId || decoded?.id;
+        if (!decoded || authenticatedUserId !== userId || decoded.role !== userType) {
+          log(`[NotificationSocket] Conexão recusada: token ausente, inválido ou incompatível com usuário/papel.`);
+          ws.close(1008, "Autenticação inválida");
+          return;
+        }
+
+        const tenantId = decoded.tenantId;
+        if (decoded.role !== "platform_admin" && requestedTenantId && requestedTenantId !== tenantId) {
+          log(`[NotificationSocket] Conexão recusada: tenant informado não corresponde ao token.`);
+          ws.close(1008, "Restaurante incompatível");
+          return;
         }
 
         const connectionId = `${userId}-${userType}`;
