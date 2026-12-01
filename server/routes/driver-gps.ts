@@ -22,12 +22,20 @@ export function registerDriverGPSRoutes(app: Express, storage: IStorage) {
       try {
         const driverId = req.user!.id || req.user!.userId!;
         const { latitude, longitude, accuracy } = req.body;
+        const parsedLatitude = Number(latitude);
+        const parsedLongitude = Number(longitude);
+        const parsedAccuracy = Number(accuracy ?? 0);
+        if (!Number.isFinite(parsedLatitude) || parsedLatitude < -90 || parsedLatitude > 90 ||
+            !Number.isFinite(parsedLongitude) || parsedLongitude < -180 || parsedLongitude > 180 ||
+            !Number.isFinite(parsedAccuracy) || parsedAccuracy < 0) {
+          return res.status(400).json({ error: "Coordenadas de localização inválidas." });
+        }
 
         const locationData: DriverLocationData = {
           driverId,
-          latitude,
-          longitude,
-          accuracy,
+          latitude: parsedLatitude,
+          longitude: parsedLongitude,
+          accuracy: parsedAccuracy,
           timestamp: new Date().toISOString(),
         };
 
@@ -50,6 +58,21 @@ export function registerDriverGPSRoutes(app: Express, storage: IStorage) {
     async (req: AuthRequest, res) => {
       try {
         const { driverId } = req.params;
+        const requesterId = req.user!.userId || req.user!.id;
+        const driver = await storage.getUser(driverId);
+        if (!driver || driver.role !== "driver") {
+          return res.status(404).json({ error: "Localização não encontrada." });
+        }
+        let authorized = req.user!.role === "platform_admin" ||
+          (req.user!.role === "driver" && requesterId === driverId) ||
+          (req.user!.role === "restaurant_owner" && req.user!.tenantId === driver.tenantId);
+        if (req.user!.role === "customer") {
+          const orderId = typeof req.query.orderId === "string" ? req.query.orderId : "";
+          const order = orderId ? await storage.getOrder(orderId) : undefined;
+          authorized = Boolean(order && order.customerId === requesterId && order.driverId === driverId && order.status === "out_for_delivery");
+        }
+        if (!authorized) return res.status(403).json({ error: "Você não tem acesso a essa localização." });
+
         const location = driverLocations.get(driverId);
 
         if (!location) {
@@ -69,8 +92,19 @@ export function registerDriverGPSRoutes(app: Express, storage: IStorage) {
     authenticate,
     async (req: AuthRequest, res) => {
       try {
-        const drivers = Array.from(driverLocations.values());
-        res.json(drivers);
+        if (!["platform_admin", "restaurant_owner", "driver"].includes(req.user!.role)) {
+          return res.status(403).json({ error: "Você não tem acesso às localizações dos entregadores." });
+        }
+        const locations = Array.from(driverLocations.values());
+        if (req.user!.role === "platform_admin") return res.json(locations);
+        if (req.user!.role === "driver") {
+          return res.json(locations.filter(location => location.driverId === (req.user!.userId || req.user!.id)));
+        }
+        const tenantId = req.user!.tenantId;
+        if (!tenantId) return res.status(403).json({ error: "Restaurante não associado à sessão." });
+        const tenantDrivers = await storage.getUsersByTenant(tenantId);
+        const tenantDriverIds = new Set(tenantDrivers.filter(driver => driver.role === "driver").map(driver => driver.id));
+        res.json(locations.filter(location => tenantDriverIds.has(location.driverId)));
       } catch (error) {
         console.error("Get active drivers error:", error);
         res.status(500).json({ error: "Failed to get active drivers" });
