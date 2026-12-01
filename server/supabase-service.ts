@@ -142,14 +142,14 @@ export class SupabaseService {
     confidenceScore: number = 1.0,
     metadata?: any
   ): Promise<WhatsAppMessage> {
+    const mappedMessageType: "order_request" | "status_check" | "support" | "unclear" =
+      messageType === "order_request" ? "order_request" :
+      messageType === "status_check" ? "status_check" :
+      messageType === "support" ? "support" :
+      "unclear";
+
     try {
       console.log(`[Supabase] Saving message for session: ${sessionId}`);
-      
-      const mappedMessageType: "order_request" | "status_check" | "support" | "unclear" = 
-        messageType === "order_request" ? "order_request" :
-        messageType === "status_check" ? "status_check" :
-        messageType === "support" ? "support" :
-        "unclear";
 
       const { data, error } = await this.client
         .from('whatsapp_messages')
@@ -157,7 +157,7 @@ export class SupabaseService {
           session_id: sessionId,
           role,
           content,
-          message_type: mappedMessageType as "order_request" | "status_check" | "support" | "unclear",
+          message_type: mappedMessageType,
           tokens_used: tokensUsed,
           confidence_score: confidenceScore,
           timestamp: new Date().toISOString(),
@@ -170,14 +170,14 @@ export class SupabaseService {
       console.log(`[Supabase] Message saved: ${data.id}`);
       return data as WhatsAppMessage;
     } catch (error) {
-      // Fallback: Create in-memory message
+      // Alternativa em memória quando o serviço remoto falhar.
       console.warn(`[Supabase] Fallback: Using in-memory message storage`);
       const inMemoryMessage: WhatsAppMessage = {
         id: `mem-${Date.now()}`,
         session_id: sessionId,
         role,
         content,
-        message_type: messageType,
+        message_type: mappedMessageType,
         tokens_used: tokensUsed,
         confidence_score: confidenceScore,
         timestamp: new Date().toISOString(),

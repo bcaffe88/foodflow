@@ -9,10 +9,13 @@ export class MemStorage {
   private categories = new Map<string, any>();
   private products = new Map<string, any>();
   private orders = new Map<string, any>();
+  private orderItems = new Map<string, any[]>();
   private settings = new Map<string, any>();
 
   constructor() {
-    this.initializePreseedData();
+    if (process.env.NODE_ENV !== "production") {
+      this.initializePreseedData();
+    }
   }
 
   private initializePreseedData() {
@@ -306,9 +309,25 @@ export class MemStorage {
 
   // ========== ORDERS ==========
   async createOrder(data: any) {
-    const order = { ...data, id: generateId("order") };
+    const now = new Date();
+    const order = { ...data, id: generateId("order"), createdAt: data.createdAt || now, updatedAt: now };
     this.orders.set(order.id, order);
     return order;
+  }
+
+  async createOrderWithTransaction(orderData: any, paymentData?: any, itemsData: any[] = [], commissionData?: any) {
+    for (const item of itemsData) {
+      const product = this.products.get(item.productId);
+      if (!product || product.tenantId !== orderData.tenantId || product.isAvailable === false) {
+        throw new Error("Produto indisponível para este restaurante.");
+      }
+    }
+    const order = await this.createOrder(orderData);
+    const items = itemsData.map((item) => ({ ...item, id: generateId("item"), orderId: order.id }));
+    this.orderItems.set(order.id, items);
+    const payment = paymentData ? { ...paymentData, id: generateId("payment"), orderId: order.id } : undefined;
+    const commission = commissionData ? { ...commissionData, id: generateId("commission"), orderId: order.id } : undefined;
+    return { order, payment, items, commission };
   }
 
   async getOrder(id: string) {
@@ -331,19 +350,37 @@ export class MemStorage {
     return Array.from(this.orders.values()).filter((o: any) => o.customerPhone === phone && o.tenantId === tenantId);
   }
 
+  async getPendingOrdersByTenant(tenantId: string) {
+    return Array.from(this.orders.values()).filter((order: any) => order.tenantId === tenantId && order.status === "pending");
+  }
+
   async updateOrderStatus(id: string, status: string) {
     const order = this.orders.get(id);
     if (order) {
       order.status = status;
+      order.updatedAt = new Date();
     }
+    return order;
+  }
+
+  async updateOrderAddress(id: string, customerId: string, data: Record<string, unknown>) {
+    const order = this.orders.get(id);
+    if (!order || order.customerId !== customerId || order.status !== "pending") return undefined;
+    Object.assign(order, data, { updatedAt: new Date() });
     return order;
   }
 
   async assignDriver(orderId: string, driverId: string) {
     const order = this.orders.get(orderId);
-    if (order) {
-      order.driverId = driverId;
-    }
+    if (!order || order.status !== "ready" || order.driverId) return undefined;
+    Object.assign(order, { driverId, status: "out_for_delivery", updatedAt: new Date() });
+    return order;
+  }
+
+  async completeDriverDelivery(orderId: string, driverId: string, tenantId: string) {
+    const order = this.orders.get(orderId);
+    if (!order || order.driverId !== driverId || order.tenantId !== tenantId || order.status !== "out_for_delivery") return undefined;
+    Object.assign(order, { status: "delivered", updatedAt: new Date() });
     return order;
   }
 
@@ -353,7 +390,14 @@ export class MemStorage {
   }
 
   async getOrderItems(orderId: string) {
-    return [];
+    return this.orderItems.get(orderId) || [];
+  }
+
+  async createOrderItem(item: any) {
+    const created = { ...item, id: generateId("item") };
+    const current = this.orderItems.get(item.orderId) || [];
+    this.orderItems.set(item.orderId, [...current, created]);
+    return created;
   }
 
   async getPaymentByOrder(orderId: string) {
@@ -381,7 +425,7 @@ export class MemStorage {
   }
 
   async getAvailableOrdersByTenant(tenantId: string, status: string) {
-    return Array.from(this.orders.values()).filter((o: any) => o.tenantId === tenantId && o.status === status);
+    return Array.from(this.orders.values()).filter((o: any) => o.tenantId === tenantId && o.status === status && !o.driverId);
   }
 
   async getRatingsByTenant(tenantId: string) {
@@ -393,4 +437,16 @@ export class MemStorage {
   }
 }
 
-export const memStorage = new MemStorage();
+const memoryStorage = new MemStorage();
+export const memStorage = new Proxy(memoryStorage, {
+  get(target, property) {
+    const value = Reflect.get(target, property, target);
+    if (typeof value !== "function") return value;
+    return (...args: any[]) => {
+      if (process.env.NODE_ENV === "production") {
+        throw new Error("O armazenamento em memória está desativado em produção.");
+      }
+      return value.apply(target, args);
+    };
+  },
+}) as MemStorage;

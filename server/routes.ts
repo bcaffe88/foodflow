@@ -29,6 +29,83 @@ import { registerAdminSuperRoutes } from "./routes/admin-super";
 // In-memory cache for restaurant settings (fallback when DB is down)
 const settingsMemoryCache = new Map<string, Record<string, any>>();
 
+class OrderPricingError extends Error {}
+
+function moneyToCents(value: unknown): number {
+  const amount = typeof value === "string" ? Number(value) : Number(value);
+  if (!Number.isFinite(amount) || amount < 0 || amount > 99_999_999.99) {
+    throw new OrderPricingError("Valor monetário inválido no catálogo do restaurante.");
+  }
+  return Math.round((amount + Number.EPSILON) * 100);
+}
+
+function centsToMoney(cents: number): string {
+  return (cents / 100).toFixed(2);
+}
+
+async function calculateServerOrderPricing(
+  tenant: any,
+  requestedItems: Array<{ productId: string; quantity: number; notes?: string; selectedSize?: string; size?: string }>,
+  requestedDeliveryType: string
+) {
+  if (!requestedItems.length || requestedItems.length > 100) {
+    throw new OrderPricingError("O pedido deve conter de 1 a 100 itens.");
+  }
+
+  const deliveryType = requestedDeliveryType.trim().toLowerCase();
+  if (!["delivery", "pickup", "retirada"].includes(deliveryType)) {
+    throw new OrderPricingError("Tipo de entrega inválido.");
+  }
+  const normalizedDeliveryType = deliveryType === "delivery" ? "delivery" : "pickup";
+  const catalog = await storage.getProductsByTenant(tenant.id);
+  const productsById = new Map(catalog.map((product) => [product.id, product]));
+  let subtotalCents = 0;
+
+  const items = requestedItems.map((item) => {
+    if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100) {
+      throw new OrderPricingError("A quantidade de cada item deve estar entre 1 e 100.");
+    }
+    const product = productsById.get(item.productId);
+    if (!product || !product.isAvailable) {
+      throw new OrderPricingError("Um ou mais produtos não estão disponíveis neste restaurante.");
+    }
+
+    const selectedSize = item.selectedSize || item.size;
+    const pricesBySize = (product.pricesBySize || {}) as Record<string, string | undefined>;
+    let price = product.price;
+    if (selectedSize && Object.keys(pricesBySize).length > 0) {
+      const sizePrice = pricesBySize[selectedSize];
+      if (sizePrice === undefined) throw new OrderPricingError("Tamanho inválido para um dos produtos.");
+      price = sizePrice;
+    }
+
+    const unitPriceCents = moneyToCents(price);
+    subtotalCents += unitPriceCents * item.quantity;
+    if (subtotalCents > 9_999_999_999) throw new OrderPricingError("O total do pedido excede o limite permitido.");
+    return {
+      productId: product.id,
+      name: product.name,
+      price: centsToMoney(unitPriceCents),
+      quantity: item.quantity,
+      notes: [selectedSize ? `Tamanho: ${selectedSize}` : undefined, item.notes].filter(Boolean).join(" — ") || undefined,
+    };
+  });
+
+  const deliveryFeeCents = normalizedDeliveryType === "delivery"
+    ? moneyToCents(tenant.deliveryFeeCustomer || "0")
+    : 0;
+  const totalCents = subtotalCents + deliveryFeeCents;
+  if (totalCents > 9_999_999_999) throw new OrderPricingError("O total do pedido excede o limite permitido.");
+
+  return {
+    items,
+    subtotal: centsToMoney(subtotalCents),
+    deliveryFee: centsToMoney(deliveryFeeCents),
+    total: centsToMoney(totalCents),
+    deliveryType: normalizedDeliveryType,
+  };
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
   registerAuthRoutes(app);
   registerKitchenAuthRoutes(app);
@@ -72,7 +149,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const allTenants = await storage.getAllTenants();
       const activeRestaurants = allTenants.filter(t => t.isActive);
-      res.json(activeRestaurants);
+      res.json(activeRestaurants.map(tenant => ({
+        id: tenant.id,
+        name: tenant.name,
+        slug: tenant.slug,
+        logo: tenant.logo,
+        description: tenant.description,
+        phone: tenant.phone,
+        address: tenant.address,
+        carouselImages: tenant.carouselImages,
+      })));
     } catch (error) {
       res.status(500).json({ error: "Failed to load restaurants" });
     }
@@ -122,6 +208,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         address: tenant.address,
         carouselImages: tenant.carouselImages,
         whatsappPhone: tenant.whatsappPhone || tenant.phone,
+        deliveryFeeCustomer: tenant.deliveryFeeCustomer || "0.00",
       });
     } catch (error) {
       res.status(500).json({ error: "Failed to load restaurant" });
@@ -159,7 +246,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       let products;
       if (categoryId && typeof categoryId === "string") {
-        products = await storage.getProductsByCategory(categoryId);
+        const tenantProducts = await storage.getProductsByTenant(tenant.id);
+        products = tenantProducts.filter(product => product.categoryId === categoryId);
       } else {
         products = await storage.getProductsByTenant(tenant.id);
       }
@@ -213,33 +301,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
         addressLongitude: z.string().optional(),
         addressReference: z.string().optional(),
         orderNotes: z.string().optional(),
-        paymentMethod: z.string().optional(),
+        paymentMethod: z.enum(["pix", "pix_stripe", "card", "cash", "stripe"]).optional(),
         deliveryType: z.string().optional(),
         items: z.array(z.object({
-          productId: z.string(),
-          name: z.string(),
-          price: z.union([z.string(), z.number()]).transform(val => typeof val === 'string' ? val : val.toString()),
-          quantity: z.number().int().min(1),
-          notes: z.string().optional(),
-        })),
-        subtotal: z.string(),
-        deliveryFee: z.string(),
-        total: z.string(),
-        paymentIntentId: z.string().optional(),
+          productId: z.string().min(1),
+          name: z.string().optional(),
+          price: z.union([z.string(), z.number()]).optional(),
+          quantity: z.number().int().min(1).max(100),
+          notes: z.string().max(500).optional(),
+          selectedSize: z.string().optional(),
+          size: z.string().optional(),
+        })).min(1).max(100),
+        subtotal: z.string().optional(),
+        deliveryFee: z.string().optional(),
+        total: z.string().optional(),
       });
 
       const data = orderSchema.parse(req.body);
-      
-      // Validate prices are not negative
-      if (parseFloat(data.subtotal) < 0 || parseFloat(data.deliveryFee) < 0 || parseFloat(data.total) < 0) {
-        return res.status(400).json({ error: "Price values must be non-negative" });
+      if (req.user && req.user.role !== "customer") {
+        return res.status(403).json({ error: "Somente clientes podem criar pedidos pela loja." });
       }
 
       const tenant = await storage.getTenantBySlug(slug);
       
-      if (!tenant) {
+      if (!tenant || !tenant.isActive) {
         return res.status(404).json({ error: "Restaurant not found" });
       }
+
+      const quote = await calculateServerOrderPricing(tenant, data.items, data.deliveryType || "delivery");
 
       // Helper to sanitize strings (prevent XSS)
       const sanitizeString = (str: string | undefined): string | undefined => {
@@ -268,43 +357,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
         addressReference: sanitizeString(data.addressReference),
         orderNotes: sanitizeString(data.orderNotes),
         status: "pending" as const,
-        subtotal: data.subtotal,
-        deliveryFee: data.deliveryFee,
-        total: data.total,
         paymentMethod: data.paymentMethod || "cash",
-        deliveryType: data.deliveryType || "delivery",
+        deliveryType: quote.deliveryType,
+        subtotal: quote.subtotal,
+        deliveryFee: quote.deliveryFee,
+        total: quote.total,
       };
 
-      // Prepare payment data if Stripe payment (without orderId - will be added in transaction)
-      let paymentData: any | undefined;
-      if (data.paymentIntentId) {
-        paymentData = {
-          stripePaymentIntentId: data.paymentIntentId,
-          amount: data.total,
-          status: "pending" as const,
-          tenantId: tenant.id,
-          paymentMethod: "card",
-        };
-      }
-
       // Prepare order items
-      const itemsData = data.items.map(item => ({
-        productId: item.productId,
-        name: item.name,
-        price: item.price,
-        quantity: item.quantity,
-        notes: item.notes,
+      const itemsData = quote.items.map(item => ({
+        ...item,
+        notes: item.notes?.replace(/[<>"']/g, ""),
       }));
 
       // Prepare commission data (automatic calculation - orderId will be added in transaction)
       const commissionPercentage = parseFloat(tenant.commissionPercentage || "10");
-      const commissionAmount = (parseFloat(data.total) * commissionPercentage / 100).toFixed(2);
+      const commissionAmount = (parseFloat(quote.total) * commissionPercentage / 100).toFixed(2);
       
       const commissionData = {
         tenantId: tenant.id,
         commissionAmount,
         commissionPercentage: tenant.commissionPercentage || "10.00",
-        orderTotal: data.total,
+        orderTotal: quote.total,
         status: "pending" as const,
         isPaid: false,
       };
@@ -312,7 +386,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Execute atomic transaction
       const result = await storage.createOrderWithTransaction(
         orderData as any,
-        paymentData as any,
+        undefined,
         itemsData as any,
         commissionData as any
       );
@@ -324,7 +398,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const whatsappPhone = tenant.whatsappPhone || tenant.phone;
         if (whatsappPhone && whatsappPhone.length > 10) {
           // Send formatted kitchen order to WhatsApp
-          const formattedItems = data.items.map(item => ({
+          const formattedItems = quote.items.map(item => ({
             name: item.name,
             quantity: item.quantity,
             notes: item.notes,
@@ -334,7 +408,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             whatsappPhone,
             order.id,
             formattedItems,
-            parseFloat(data.total).toFixed(2),
+            parseFloat(quote.total).toFixed(2),
             data.deliveryAddress,
             data.customerPhone
           );
@@ -352,8 +426,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           customerName: data.customerName,
           restaurantName: tenant.name,
           orderDetails: {
-            items: data.items.map(i => `${i.quantity}x ${i.name}`),
-            total: parseFloat(data.total).toFixed(2),
+            items: quote.items.map(i => `${i.quantity}x ${i.name}`),
+            total: parseFloat(quote.total).toFixed(2),
             address: data.deliveryAddress,
           },
         });
@@ -368,7 +442,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             data.customerEmail,
             data.customerName,
             order.id,
-            parseFloat(data.total),
+            parseFloat(quote.total),
             tenant.name
           );
         } catch (emailError) {
@@ -376,8 +450,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      res.status(201).json(order);
+      res.status(201).json({ ...order, items: result.items || [] });
     } catch (error) {
+      if (error instanceof OrderPricingError) {
+        return res.status(400).json({ error: error.message });
+      }
       if (error instanceof z.ZodError) {
         return res.status(400).json({ error: error.errors });
       }
@@ -393,6 +470,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get customer orders
   app.get("/api/customer/orders",
     authenticate,
+    requireRole("customer"),
     async (req: AuthRequest, res) => {
       try {
         const customerId = req.user!.userId || req.user!.id;
@@ -411,20 +489,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Create order as authenticated customer
   app.post("/api/customer/orders",
     authenticate,
+    requireRole("customer"),
     async (req: AuthRequest, res) => {
       try {
         const orderSchema = z.object({
           restaurantId: z.string(),
           items: z.array(z.object({
-            productId: z.string(),
-            quantity: z.number().int().min(1),
-            price: z.union([z.string(), z.number()]).transform(val => typeof val === 'string' ? parseFloat(val) : val),
+            productId: z.string().min(1),
+            quantity: z.number().int().min(1).max(100),
+            price: z.union([z.string(), z.number()]).optional(),
             name: z.string().optional(),
-          })),
+            notes: z.string().max(500).optional(),
+            selectedSize: z.string().optional(),
+            size: z.string().optional(),
+          })).min(1).max(100),
           deliveryAddress: z.string(),
           deliveryLatitude: z.string().optional(),
           deliveryLongitude: z.string().optional(),
           orderNotes: z.string().optional(),
+          deliveryType: z.string().optional(),
+          paymentMethod: z.enum(["pix", "pix_stripe", "card", "cash", "stripe"]).optional(),
         });
 
         const data = orderSchema.parse(req.body);
@@ -434,28 +518,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
         
         const tenant = await storage.getTenant(data.restaurantId);
-        if (!tenant) {
+        if (!tenant || !tenant.isActive) {
           return res.status(404).json({ error: "Restaurant not found" });
         }
-
-        const totalPrice = data.items.reduce((sum, item) => sum + (item.price * item.quantity), 0);
-        
-        const user = req.user!;
-        const order = await storage.createOrder({
+        const quote = await calculateServerOrderPricing(tenant, data.items, data.deliveryType || "delivery");
+        const user = await storage.getUser(customerId);
+        const commissionPercentage = parseFloat(tenant.commissionPercentage || "10");
+        const result = await storage.createOrderWithTransaction({
           tenantId: data.restaurantId,
           customerId: customerId,
-          customerName: (user as any).name || "Customer",
-          customerPhone: (user as any).phone || "",
+          customerName: user?.name || "Cliente",
+          customerPhone: user?.phone || "",
           deliveryAddress: data.deliveryAddress,
           addressLatitude: data.deliveryLatitude,
           addressLongitude: data.deliveryLongitude,
-          total: totalPrice.toString(),
+          subtotal: quote.subtotal,
+          deliveryFee: quote.deliveryFee,
+          total: quote.total,
           status: "pending",
           orderNotes: data.orderNotes,
+          deliveryType: quote.deliveryType,
+          paymentMethod: data.paymentMethod || "cash",
+        } as any, undefined, quote.items.map(item => ({
+          ...item,
+          notes: item.notes?.replace(/[<>"']/g, ""),
+        })) as any, {
+          tenantId: tenant.id,
+          commissionAmount: (parseFloat(quote.total) * commissionPercentage / 100).toFixed(2),
+          commissionPercentage: tenant.commissionPercentage || "10.00",
+          orderTotal: quote.total,
+          status: "pending",
+          isPaid: false,
         } as any);
 
-        res.status(201).json(order);
+        res.status(201).json({ ...result.order, items: result.items || [] });
       } catch (error) {
+        if (error instanceof OrderPricingError) {
+          return res.status(400).json({ error: error.message });
+        }
         if (error instanceof z.ZodError) {
           return res.status(400).json({ error: error.errors });
         }
@@ -1024,6 +1124,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!existingOrder) {
           return res.status(404).json({ error: "Order not found" });
         }
+        if (existingOrder.tenantId !== req.user!.tenantId) {
+          return res.status(404).json({ error: "Pedido não encontrado neste restaurante." });
+        }
+        if (!["confirmed", "preparing", "ready", "cancelled"].includes(status)) {
+          return res.status(400).json({ error: "Status de pedido inválido para o restaurante." });
+        }
 
         const previousStatus = existingOrder.status;
 
@@ -1433,19 +1539,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
     requireRole("driver"),
     async (req: AuthRequest, res) => {
       try {
-        const allTenants = await storage.getAllTenants();
-        const allOrders: any[] = [];
-        for (const tenant of allTenants) {
-          const orders = await storage.getOrdersByTenant(tenant.id);
-          allOrders.push(...orders);
-        }
-        const readyOrders = allOrders.filter(o => o.status === "ready" && !o.driverId);
-        res.json(readyOrders);
         const userId = req.user!.userId || req.user!.id;
-        if (!userId) return res.status(401).json({ error: "User ID not found" });
+        if (!userId) return res.status(401).json({ error: "Identidade do entregador não encontrada." });
+        const driver = await storage.getUser(userId);
+        if (!driver || driver.role !== "driver" || !driver.tenantId) {
+          return res.status(403).json({ error: "Entregador sem restaurante associado." });
+        }
+        const availableOrders = await storage.getAvailableOrdersByTenant(driver.tenantId, "ready");
+        res.json(availableOrders);
       } catch (error) {
         console.error("Failed to load available orders:", error);
-        res.json([]);
+        res.status(500).json({ error: "Não foi possível carregar pedidos disponíveis." });
       }
     }
   );
@@ -1456,15 +1560,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
     async (req: AuthRequest, res) => {
       try {
         const { orderId } = req.body;
+        if (typeof orderId !== "string" || !orderId) {
+          return res.status(400).json({ error: "Identificador do pedido inválido." });
+        }
         const order = await storage.getOrder(orderId);
-        if (!order) return res.status(404).json({ error: "Order not found" });
+        if (!order) return res.status(404).json({ error: "Pedido não encontrado." });
         
         const userId = req.user!.userId || req.user!.id;
-        if (!userId) return res.status(401).json({ error: "User ID not found" });
+        if (!userId) return res.status(401).json({ error: "Identidade do entregador não encontrada." });
+        const driver = await storage.getUser(userId);
+        if (!driver || driver.role !== "driver" || !driver.tenantId || driver.tenantId !== order.tenantId) {
+          return res.status(404).json({ error: "Pedido não encontrado." });
+        }
+        if (order.status !== "ready" || order.driverId) {
+          return res.status(409).json({ error: "O pedido não está mais disponível." });
+        }
         const updated = await storage.assignDriver(orderId, userId);
+        if (!updated) return res.status(409).json({ error: "Outro entregador aceitou o pedido primeiro." });
         
         // Get driver info for WebSocket notification
-        const driver = await storage.getUser(userId);
         const driverProfile = driver ? await storage.getDriverProfile(driver.id) : null;
         
         // Broadcast to restaurant owner via WebSocket
@@ -1508,7 +1622,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     async (req: AuthRequest, res) => {
       try {
         const { orderId } = req.params;
-        const updated = await storage.updateOrderStatus(orderId, "delivered");
+        const userId = req.user!.userId || req.user!.id;
+        if (!userId) return res.status(401).json({ error: "Identidade do entregador não encontrada." });
+        const driver = await storage.getUser(userId);
+        const order = await storage.getOrder(orderId);
+        if (!driver || driver.role !== "driver" || !driver.tenantId || !order) {
+          return res.status(404).json({ error: "Pedido não encontrado." });
+        }
+        if (order.tenantId !== driver.tenantId || order.driverId !== userId) {
+          return res.status(403).json({ error: "Este pedido não está atribuído a você." });
+        }
+        const updated = await storage.completeDriverDelivery(orderId, userId, driver.tenantId);
+        if (!updated) return res.status(409).json({ error: "O pedido não está em uma etapa que permita concluir a entrega." });
         
         // Send notifications (WhatsApp + Email) that order was delivered
         if (updated) {
@@ -1857,23 +1982,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/orders/:orderId/update",
     authenticate,
+    requireRole("customer"),
     async (req: AuthRequest, res) => {
       try {
         const { orderId } = req.params;
-        const { deliveryAddress, addressLatitude, addressLongitude, addressReference } = req.body;
-        
-        const updated = await storage.updateOrderStatus(orderId, (await storage.getOrder(orderId))?.status || "pending");
-        
-        res.json({
-          ...updated,
-          deliveryAddress,
-          addressLatitude,
-          addressLongitude,
-          addressReference,
+        const customerId = req.user!.userId || req.user!.id;
+        if (!customerId) return res.status(401).json({ error: "Identidade do cliente não encontrada." });
+        const order = await storage.getOrder(orderId);
+        if (!order || order.customerId !== customerId) {
+          return res.status(404).json({ error: "Pedido não encontrado." });
+        }
+        if (order.status !== "pending") {
+          return res.status(409).json({ error: "O endereço só pode ser alterado antes da confirmação do pedido." });
+        }
+        const addressSchema = z.object({
+          deliveryAddress: z.string().min(10).max(500),
+          addressLatitude: z.union([z.string(), z.number()]).optional().transform(value => value === undefined ? undefined : String(value)),
+          addressLongitude: z.union([z.string(), z.number()]).optional().transform(value => value === undefined ? undefined : String(value)),
+          addressReference: z.string().max(300).optional(),
         });
+        const address = addressSchema.parse(req.body);
+        const updated = await storage.updateOrderAddress(orderId, customerId, address);
+        if (!updated) return res.status(409).json({ error: "Não foi possível salvar o endereço do pedido." });
+        res.json(updated);
       } catch (error) {
+        if (error instanceof z.ZodError) return res.status(400).json({ error: error.errors });
         console.error("Order update error:", error);
-        res.status(500).json({ error: "Failed to update order" });
+        res.status(500).json({ error: "Não foi possível atualizar o pedido." });
       }
     }
   );
@@ -1923,6 +2058,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         
         if (!status || !["pending", "confirmed", "preparing", "ready"].includes(status)) {
           return res.status(400).json({ error: "Invalid status" });
+        }
+
+        const existingOrder = await storage.getOrder(orderId);
+        if (!existingOrder || existingOrder.tenantId !== req.user!.tenantId) {
+          return res.status(404).json({ error: "Pedido não encontrado neste restaurante." });
         }
         
         const updated = await storage.updateOrderStatus(orderId, status);
@@ -2591,29 +2731,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Create payment intent (Stripe)
   // Confirm order with WhatsApp notification (for cash payments)
-  app.post("/api/orders/confirm-with-whatsapp", optionalAuth, async (req: AuthRequest, res) => {
+  app.post("/api/orders/confirm-with-whatsapp", authenticate, async (req: AuthRequest, res) => {
     try {
-      const { orderId, customerName, customerPhone, paymentMethod, restaurantId } = req.body;
+      const { orderId, restaurantId } = req.body;
       
-      if (!orderId || !customerName || !customerPhone) {
-        return res.status(400).json({ error: "Missing required fields" });
+      if (typeof orderId !== "string" || !orderId) {
+        return res.status(400).json({ error: "Identificador do pedido obrigatório." });
       }
 
-      // Get existing order
-      let order = await storage.getOrder(orderId);
+      const order = await storage.getOrder(orderId);
       if (!order) {
-        return res.status(404).json({ error: "Order not found" });
+        return res.status(404).json({ error: "Pedido não encontrado." });
+      }
+      if (restaurantId && restaurantId !== order.tenantId) {
+        return res.status(404).json({ error: "Pedido não encontrado." });
+      }
+      if (req.user) {
+        const userId = req.user.userId || req.user.id;
+        const authorized = req.user.role === "platform_admin" ||
+          (req.user.role === "customer" && order.customerId === userId) ||
+          (req.user.role === "restaurant_owner" && req.user.tenantId === order.tenantId);
+        if (!authorized) return res.status(403).json({ error: "Você não tem acesso a este pedido." });
       }
 
-      // Update order with customer info directly in object
-      order.customerName = customerName;
-      order.customerPhone = customerPhone;
-      order.paymentMethod = paymentMethod || "cash";
-
-      // Get tenant info
-      const tenant = await storage.getTenant(restaurantId);
+      const tenant = await storage.getTenant(order.tenantId);
       if (!tenant) {
-        return res.status(404).json({ error: "Restaurant not found" });
+        return res.status(404).json({ error: "Restaurante não encontrado." });
       }
 
       // Get order items for message
@@ -2622,7 +2765,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // Generate WhatsApp message for RESTAURANT
       const orderNumber = order.id.substring(0, 8).toUpperCase();
-      const message = `🍽️ *NOVO PEDIDO #${orderNumber}*\n\n👤 Cliente: ${customerName}\n📞 Telefone: ${customerPhone}\n📍 Endereço: ${order.deliveryAddress || 'Retirada'}\n\n📋 Itens:\n${formattedItems.map((item: string) => `• ${item}`).join('\n')}\n\n💰 Total: R$ ${order.total}\n💳 Pagamento: ${order.paymentMethod}\n\n${order.orderNotes ? `📝 Observações: ${order.orderNotes}` : ''}`;
+      const message = `🍽️ *NOVO PEDIDO #${orderNumber}*\n\n👤 Cliente: ${order.customerName}\n📞 Telefone: ${order.customerPhone}\n📍 Endereço: ${order.deliveryAddress || 'Retirada'}\n\n📋 Itens:\n${formattedItems.map((item: string) => `• ${item}`).join('\n')}\n\n💰 Total: R$ ${order.total}\n💳 Pagamento: ${order.paymentMethod}\n\n${order.orderNotes ? `📝 Observações: ${order.orderNotes}` : ''}`;
       
       // Get restaurant WhatsApp phone and generate wa.me link TO RESTAURANT
       const restaurantWhatsappPhone = tenant.whatsappPhone?.replace(/\D/g, '') || tenant.phone?.replace(/\D/g, '') || '';
@@ -2632,50 +2775,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Send N8N webhook
       try {
-        const n8nUrl = process.env.N8N_WEBHOOK_URL || "https://n8n-docker-production-6703.up.railway.app/webhook/foodflow-orders";
-        await fetch(n8nUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            event: "order.created",
-            orderId: order.id,
-            customerName,
-            customerPhone,
-            message,
-            tenantId: restaurantId,
-          })
-        }).catch(err => console.error("[N8N] Error:", err));
+        const n8nUrl = process.env.N8N_WEBHOOK_URL;
+        if (n8nUrl) {
+          await fetch(n8nUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              event: "order.created",
+              orderId: order.id,
+              customerName: order.customerName,
+              customerPhone: order.customerPhone,
+              message,
+              tenantId: order.tenantId,
+            })
+          }).catch(err => console.error("[N8N] Error:", err));
+        }
       } catch (e) {
         console.error("[WhatsApp] N8N webhook error:", e);
       }
 
-      res.json({ order, waLink });
+      res.json({
+        order: {
+          id: order.id,
+          tenantId: order.tenantId,
+          status: order.status,
+          total: order.total,
+          deliveryType: order.deliveryType,
+        },
+        waLink,
+      });
     } catch (error) {
       console.error("Confirm order error:", error);
       res.status(500).json({ error: "Failed to confirm order" });
-    }
-  });
-
-  app.post("/api/payments/create-intent", optionalAuth, async (req: AuthRequest, res) => {
-    try {
-      const { orderId, amount } = req.body;
-      
-      if (!orderId || !amount) {
-        return res.status(400).json({ error: "orderId and amount required" });
-      }
-
-      // Mock client secret for local development
-      const clientSecret = `pi_mock_${orderId}_${Date.now()}`;
-      
-      res.json({
-        clientSecret,
-        orderId,
-        amount,
-        status: "requires_payment_method"
-      });
-    } catch (error) {
-      console.error("Create payment intent error:", error);
-      res.status(500).json({ error: "Failed to create payment intent" });
     }
   });
 
@@ -2688,8 +2819,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!order) {
         return res.status(404).json({ error: "Order not found" });
       }
+      const userId = req.user?.userId || req.user?.id;
+      const canViewPrivateData = Boolean(req.user && (
+        req.user.role === "platform_admin" ||
+        (req.user.role === "customer" && order.customerId === userId) ||
+        (req.user.role === "restaurant_owner" && req.user.tenantId === order.tenantId) ||
+        (req.user.role === "driver" && order.driverId === userId && req.user.tenantId === order.tenantId)
+      ));
+      if (req.user && !canViewPrivateData) {
+        return res.status(403).json({ error: "Você não tem acesso a este pedido." });
+      }
+      const orderItems = await storage.getOrderItems(id);
+      if (canViewPrivateData) return res.json({ ...order, items: orderItems });
 
-      res.json(order);
+      // O ID aleatório permite acompanhar o status, mas não concede acesso a dados pessoais.
+      res.json({
+        id: order.id,
+        tenantId: order.tenantId,
+        status: order.status,
+        subtotal: order.subtotal,
+        deliveryFee: order.deliveryFee,
+        total: order.total,
+        deliveryType: order.deliveryType,
+        createdAt: order.createdAt,
+        updatedAt: order.updatedAt,
+        items: orderItems.map(item => ({
+          id: item.id,
+          productId: item.productId,
+          name: item.name,
+          price: item.price,
+          quantity: item.quantity,
+        })),
+      });
     } catch (error) {
       console.error("Get order error:", error);
       res.status(500).json({ error: "Failed to load order" });
@@ -2715,8 +2876,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         phone: tenant.phone,
         address: tenant.address,
         whatsappPhone: tenant.whatsappPhone || tenant.phone,
-        commissionPercentage: tenant.commissionPercentage,
-        isActive: tenant.isActive
+        deliveryFeeCustomer: tenant.deliveryFeeCustomer || "0.00",
+        isActive: tenant.isActive,
       });
     } catch (error) {
       console.error("Get tenant error:", error);
@@ -2729,11 +2890,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ============================================================================
 
   // Auto-assign best driver to order (based on GPS + rating)
-  app.post("/api/orders/:id/auto-assign-driver", authenticate, async (req: AuthRequest, res) => {
+  app.post("/api/orders/:id/auto-assign-driver", authenticate, requireRole("restaurant_owner"), requireTenantAccess, async (req: AuthRequest, res) => {
     try {
       const { id } = req.params;
       const order = await storage.getOrder(id);
       if (!order) return res.status(404).json({ error: "Order not found" });
+      if (order.tenantId !== req.user!.tenantId) return res.status(404).json({ error: "Pedido não encontrado neste restaurante." });
       
       const assigned = await storage.autoAssignDriver(id, order.tenantId);
       if (!assigned) return res.status(400).json({ error: "No available drivers" });
@@ -2761,7 +2923,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   );
 
   // Create rating/feedback for order
-  app.post("/api/ratings", authenticate, async (req: AuthRequest, res) => {
+  app.post("/api/ratings", authenticate, requireRole("customer"), async (req: AuthRequest, res) => {
     try {
       const { orderId, restaurantRating, driverRating, foodRating, restaurantComment, driverComment, foodComment, deliveryTime } = req.body;
       
@@ -2769,6 +2931,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!order) return res.status(404).json({ error: "Order not found" });
       
       const customerId = req.user!.userId || req.user!.id;
+      if (order.customerId !== customerId) return res.status(403).json({ error: "Você só pode avaliar seus próprios pedidos." });
+      if (order.status !== "delivered") return res.status(409).json({ error: "O pedido precisa estar entregue para receber avaliação." });
+      if (await storage.getRatingByOrder(orderId)) return res.status(409).json({ error: "Este pedido já foi avaliado." });
       const rating = await storage.createRating({
         orderId,
         customerId: customerId || "",

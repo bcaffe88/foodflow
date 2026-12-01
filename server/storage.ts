@@ -20,7 +20,7 @@ import {
   tenantIntegrations, kitchenStaff,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, and, desc, sql, gte, lte, inArray } from "drizzle-orm";
+import { eq, and, desc, sql, gte, lte, inArray, isNull } from "drizzle-orm";
 import { memStorage } from "./mem-storage";
 import { nanoid } from "nanoid";
 
@@ -76,6 +76,8 @@ export interface IStorage {
   getPendingOrdersByTenant(tenantId: string): Promise<Order[]>;
   updateOrderStatus(id: string, status: string): Promise<Order | undefined>;
   assignDriver(orderId: string, driverId: string): Promise<Order | undefined>;
+  updateOrderAddress(id: string, customerId: string, data: Partial<Pick<InsertOrder, "deliveryAddress" | "addressLatitude" | "addressLongitude" | "addressReference">>): Promise<Order | undefined>;
+  completeDriverDelivery(orderId: string, driverId: string, tenantId: string): Promise<Order | undefined>;
   createOrderWithTransaction(orderData: InsertOrder, paymentData?: InsertPayment, itemsData?: InsertOrderItem[], commissionData?: InsertCommission): Promise<{ order: Order; payment?: Payment; items?: OrderItem[]; commission?: Commission }>;
 
   // Order Items
@@ -372,7 +374,35 @@ export class DatabaseStorage implements IStorage {
   }
 
   async assignDriver(orderId: string, driverId: string): Promise<Order | undefined> {
-    const [order] = await db.update(orders).set({ driverId, updatedAt: new Date() }).where(eq(orders.id, orderId)).returning();
+    const [order] = await db.update(orders)
+      .set({ driverId, status: "out_for_delivery", updatedAt: new Date() })
+      .where(and(eq(orders.id, orderId), eq(orders.status, "ready"), isNull(orders.driverId)))
+      .returning();
+    return order;
+  }
+
+  async updateOrderAddress(
+    id: string,
+    customerId: string,
+    data: Partial<Pick<InsertOrder, "deliveryAddress" | "addressLatitude" | "addressLongitude" | "addressReference">>
+  ): Promise<Order | undefined> {
+    const [order] = await db.update(orders)
+      .set({ ...data, updatedAt: new Date() })
+      .where(and(eq(orders.id, id), eq(orders.customerId, customerId), eq(orders.status, "pending")))
+      .returning();
+    return order;
+  }
+
+  async completeDriverDelivery(orderId: string, driverId: string, tenantId: string): Promise<Order | undefined> {
+    const [order] = await db.update(orders)
+      .set({ status: "delivered", updatedAt: new Date() })
+      .where(and(
+        eq(orders.id, orderId),
+        eq(orders.driverId, driverId),
+        eq(orders.tenantId, tenantId),
+        eq(orders.status, "out_for_delivery")
+      ))
+      .returning();
     return order;
   }
 
@@ -387,9 +417,11 @@ export class DatabaseStorage implements IStorage {
       // Validate all products exist BEFORE creating order (FK constraint check)
       if (itemsData && itemsData.length > 0) {
         const productIds = itemsData.map(item => item.productId);
-        const existingProducts = await tx.select({ id: products.id }).from(products).where(
-          inArray(products.id, productIds)
-        );
+        const existingProducts = await tx.select({ id: products.id }).from(products).where(and(
+          inArray(products.id, productIds),
+          eq(products.tenantId, orderData.tenantId),
+          eq(products.isAvailable, true)
+        ));
         const existingIds = existingProducts.map((p: any) => p.id);
         const missingIds = productIds.filter((id: string) => !existingIds.includes(id));
         if (missingIds.length > 0) {
@@ -667,7 +699,7 @@ export class DatabaseStorage implements IStorage {
 
   async getAvailableOrdersByTenant(tenantId: string, status: string): Promise<Order[]> {
     return db.select().from(orders)
-      .where(and(eq(orders.tenantId, tenantId), eq(orders.status, status as any)));
+      .where(and(eq(orders.tenantId, tenantId), eq(orders.status, status as any), isNull(orders.driverId)));
   }
 
   // Ratings & Feedback
@@ -764,7 +796,12 @@ export class DatabaseStorage implements IStorage {
   }
 
   async autoAssignDriver(orderId: string, tenantId: string): Promise<Order | undefined> {
-    const order = await db.select().from(orders).where(eq(orders.id, orderId));
+    const order = await db.select().from(orders).where(and(
+      eq(orders.id, orderId),
+      eq(orders.tenantId, tenantId),
+      eq(orders.status, "ready"),
+      isNull(orders.driverId)
+    ));
     if (!order[0]) return undefined;
     
     const latitude = Number(order[0].addressLatitude || 0);
@@ -790,6 +827,36 @@ export class DatabaseStorage implements IStorage {
     const [result] = await db.update(tenantIntegrations).set({ ...data, updatedAt: new Date() }).where(eq(tenantIntegrations.id, id)).returning();
     return result;
   }
+
+  // Equipe da cozinha
+  async createKitchenStaff(staff: InsertKitchenStaff): Promise<KitchenStaff> {
+    const [result] = await db.insert(kitchenStaff).values(staff).returning();
+    return result;
+  }
+
+  async getKitchenStaffByEmail(email: string, tenantId: string): Promise<KitchenStaff | undefined> {
+    const [result] = await db.select().from(kitchenStaff)
+      .where(and(eq(kitchenStaff.email, email), eq(kitchenStaff.tenantId, tenantId)));
+    return result;
+  }
+
+  async getKitchenStaffByEmailOnly(email: string): Promise<KitchenStaff | undefined> {
+    const [result] = await db.select().from(kitchenStaff).where(eq(kitchenStaff.email, email));
+    return result;
+  }
+
+  async getKitchenStaffByTenant(tenantId: string): Promise<KitchenStaff[]> {
+    return db.select().from(kitchenStaff).where(eq(kitchenStaff.tenantId, tenantId));
+  }
+
+  async updateKitchenStaff(id: string, data: Partial<InsertKitchenStaff>): Promise<KitchenStaff | undefined> {
+    const [result] = await db.update(kitchenStaff).set(data).where(eq(kitchenStaff.id, id)).returning();
+    return result;
+  }
+
+  async deleteKitchenStaff(id: string): Promise<void> {
+    await db.delete(kitchenStaff).where(eq(kitchenStaff.id, id));
+  }
 }
 
 // SmartStorage: Fallback from Database to MemStorage on connection errors
@@ -799,8 +866,11 @@ export class SmartStorage implements IStorage {
   private useMemStorage = false;
 
   private async tryDb<T>(fn: () => Promise<T>, fallbackFn: () => Promise<T>): Promise<T> {
-    // Once we know DB is unavailable, always use MemStorage
+    // A memória é permitida somente no modo de desenvolvimento.
     if (this.useMemStorage) {
+      if (process.env.NODE_ENV === "production") {
+        throw new Error("Banco de dados indisponível; armazenamento em memória está desativado em produção.");
+      }
       return fallbackFn();
     }
     
@@ -822,6 +892,9 @@ export class SmartStorage implements IStorage {
         err?.message?.includes('getaddrinfo');
       
       if (isDbError) {
+        if (process.env.NODE_ENV === "production") {
+          throw new Error("Banco de dados indisponível; operação interrompida para evitar perda de dados.");
+        }
         console.warn("[SmartStorage] 🔄 Database unavailable, using MemStorage fallback");
         this.useMemStorage = true;
         try {
@@ -1077,6 +1150,24 @@ export class SmartStorage implements IStorage {
     return this.tryDb(
       () => this.dbStorage.updateOrderStatus(id, status),
       () => this.memStorage.updateOrderStatus(id, status)
+    );
+  }
+
+  async updateOrderAddress(
+    id: string,
+    customerId: string,
+    data: Partial<Pick<InsertOrder, "deliveryAddress" | "addressLatitude" | "addressLongitude" | "addressReference">>
+  ): Promise<Order | undefined> {
+    return this.tryDb(
+      () => this.dbStorage.updateOrderAddress(id, customerId, data),
+      () => this.memStorage.updateOrderAddress(id, customerId, data)
+    );
+  }
+
+  async completeDriverDelivery(orderId: string, driverId: string, tenantId: string): Promise<Order | undefined> {
+    return this.tryDb(
+      () => this.dbStorage.completeDriverDelivery(orderId, driverId, tenantId),
+      () => this.memStorage.completeDriverDelivery(orderId, driverId, tenantId)
     );
   }
 
