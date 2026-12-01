@@ -35,14 +35,14 @@ export function useWebSocket({
       const params = new URLSearchParams({
         userId: userId || "",
         type: userType,
-        token: token || "",
         ...(tenantId && { tenantId }),
       });
       
       const wsUrl = `${protocol}//${window.location.host}/ws?${params.toString()}`;
-      console.log("[WebSocket] 🔗 Connecting to:", wsUrl);
+      console.log("[WebSocket] Conectando ao canal de notificações.");
       
-      const ws = new WebSocket(wsUrl);
+      const subprotocols = token ? ["foodflow.v1", `auth.${token}`] : ["foodflow.v1"];
+      const ws = new WebSocket(wsUrl, subprotocols);
       wsRef.current = ws;
 
       ws.onopen = () => {
