@@ -8,16 +8,8 @@ import { z } from "zod";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import MapAddressInput from "@/components/MapAddressInput";
 import { useToast } from "@/hooks/use-toast";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import type { CartItem } from "@shared/schema";
-import { loadStripe } from "@stripe/stripe-js";
-import { Elements, PaymentElement, useStripe, useElements } from "@stripe/react-stripe-js";
-
-// Create Stripe promise - will be initialized with restaurant's key or global key
-const createStripePromise = async (publicKey?: string) => {
-  const key = publicKey || import.meta.env.VITE_STRIPE_PUBLIC_KEY;
-  return key ? loadStripe(key) : Promise.resolve(null);
-};
 
 const checkoutSchema = z.object({
   customerName: z.string().min(2, "Nome deve ter pelo menos 2 caracteres"),
@@ -37,61 +29,12 @@ interface CheckoutDialogProps {
   onOpenChange: (open: boolean) => void;
   items: CartItem[];
   total?: number;
+  deliveryFee?: number;
   paymentMethod?: string;
   onPaymentMethodChange?: (method: string) => void;
   deliveryType?: string;
   onDeliveryTypeChange?: (type: string) => void;
-  onSubmit: (data: CheckoutFormData & { subtotal: string; deliveryFee: string; total: string; paymentIntentId?: string }) => void;
-  restaurantSlug?: string;
-}
-
-function StripePaymentForm({ 
-  total, 
-  onSuccess, 
-  onError,
-  paymentMethod
-}: { 
-  total: number; 
-  onSuccess: (paymentIntentId: string) => void;
-  onError: (error: string) => void;
-  paymentMethod: string;
-}) {
-  const stripe = useStripe();
-  const elements = useElements();
-  const [isProcessing, setIsProcessing] = useState(false);
-
-  const handlePayment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!stripe || !elements) return;
-
-    setIsProcessing(true);
-    try {
-      const { error, paymentIntent } = await stripe.confirmPayment({
-        elements,
-        confirmParams: { return_url: `${window.location.origin}` },
-        redirect: "if_required",
-      });
-
-      if (error) {
-        onError(error.message || "Erro ao processar pagamento");
-      } else if (paymentIntent && (paymentIntent.status === "succeeded" || paymentIntent.status === "processing")) {
-        onSuccess(paymentIntent.id);
-      }
-    } catch (err: any) {
-      onError(err.message);
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  return (
-    <form onSubmit={handlePayment} className="space-y-4">
-      <PaymentElement />
-      <Button type="submit" disabled={isProcessing} className="w-full">
-        {isProcessing ? "Processando..." : `Pagar R$ ${total.toFixed(2)}`}
-      </Button>
-    </form>
-  );
+  onSubmit: (data: CheckoutFormData & { subtotal: string; deliveryFee: string; total: string }) => void | Promise<void>;
 }
 
 export default function CheckoutDialog({
@@ -99,44 +42,18 @@ export default function CheckoutDialog({
   onOpenChange,
   items,
   total: totalProp,
+  deliveryFee: configuredDeliveryFee = 0,
   paymentMethod = "pix",
   onPaymentMethodChange,
   deliveryType = "delivery",
   onDeliveryTypeChange,
   onSubmit,
-  restaurantSlug,
 }: CheckoutDialogProps) {
   const { toast } = useToast();
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const deliveryFee = 5.0;
-  const total = totalProp || (subtotal + deliveryFee);
+  const deliveryFee = deliveryType === "delivery" ? configuredDeliveryFee : 0;
+  const total = totalProp ?? (subtotal + deliveryFee);
   const [isLoading, setIsLoading] = useState(false);
-  const [clientSecret, setClientSecret] = useState<string | null>(null);
-  const [stripePromise, setStripePromise] = useState<any>(null);
-  const [restaurantPublicKey, setRestaurantPublicKey] = useState<string | null>(null);
-
-  // Fetch restaurant's Stripe public key on mount
-  useEffect(() => {
-    if (open && restaurantSlug) {
-      const fetchStripeKey = async () => {
-        try {
-          const response = await fetch(`/api/storefront/${restaurantSlug}/stripe-key`);
-          if (response.ok) {
-            const { publicKey } = await response.json();
-            setRestaurantPublicKey(publicKey);
-            const promise = await createStripePromise(publicKey);
-            setStripePromise(promise);
-          }
-        } catch (error) {
-          console.error("Failed to fetch restaurant Stripe key:", error);
-          // Fallback to global key
-          const promise = await createStripePromise();
-          setStripePromise(promise);
-        }
-      };
-      fetchStripeKey();
-    }
-  }, [open, restaurantSlug]);
 
   const form = useForm<CheckoutFormData>({
     resolver: zodResolver(checkoutSchema),
@@ -157,28 +74,7 @@ export default function CheckoutDialog({
   const handleSubmit = async (data: CheckoutFormData) => {
     setIsLoading(true);
     try {
-      // Para pagamento com Stripe (Card ou PIX)
-      if (paymentMethod === "card" || paymentMethod === "pix_stripe") {
-        const response = await fetch("/api/payments/create-intent", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            amount: total,
-            customerEmail: data.customerEmail,
-            currency: "brl", // Para PIX é necessário BRL
-            paymentMethods: paymentMethod === "pix_stripe" ? ["pix"] : ["card"],
-            tenantSlug: restaurantSlug, // Pass restaurant slug to use its Stripe key
-          }),
-        });
-
-        if (!response.ok) throw new Error("Erro ao criar payment intent");
-        const { clientSecret } = await response.json();
-        setClientSecret(clientSecret);
-        return;
-      }
-
-      // Para PIX direto, Dinheiro ou outros métodos
-      onSubmit({
+      await onSubmit({
         ...data,
         addressLatitude: data.addressLatitude,
         addressLongitude: data.addressLongitude,
@@ -194,57 +90,6 @@ export default function CheckoutDialog({
       setIsLoading(false);
     }
   };
-
-  const handleStripeSuccess = (paymentIntentId: string) => {
-    const data = form.getValues();
-    onSubmit({
-      ...data,
-      addressLatitude: data.addressLatitude,
-      addressLongitude: data.addressLongitude,
-      paymentIntentId,
-      subtotal: subtotal.toString(),
-      deliveryFee: deliveryFee.toString(),
-      total: total.toString(),
-    });
-    form.reset();
-    setClientSecret(null);
-    onOpenChange(false);
-  };
-
-  if (clientSecret && (paymentMethod === "card" || paymentMethod === "pix_stripe")) {
-    const methodLabel = paymentMethod === "pix_stripe" ? "PIX" : "Cartão";
-    const methodDescription = paymentMethod === "pix_stripe" 
-      ? "Escaneie o código QR ou copie a chave PIX" 
-      : "Digite seus dados de cartão";
-    
-    return (
-      <Dialog open={open} onOpenChange={(newOpen) => { if (!newOpen) setClientSecret(null); onOpenChange(newOpen); }}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Pagamento com {methodLabel}</DialogTitle>
-            <DialogDescription>{methodDescription}</DialogDescription>
-          </DialogHeader>
-          <div className="bg-muted p-4 rounded-md mb-4">
-            <p className="text-sm font-semibold">Total: R$ {total.toFixed(2)}</p>
-          </div>
-          {stripePromise ? (
-            <Elements stripe={stripePromise} options={{ clientSecret }}>
-              <StripePaymentForm 
-                total={total}
-                paymentMethod={paymentMethod}
-                onSuccess={handleStripeSuccess}
-                onError={(error) => toast({ title: "Erro", description: error, variant: "destructive" })}
-              />
-            </Elements>
-          ) : (
-            <div className="p-4 text-center text-muted-foreground">
-              Carregando opções de pagamento...
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-    );
-  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

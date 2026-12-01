@@ -9,6 +9,7 @@ interface CartSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   items: CartItem[];
+  deliveryFee?: number;
   onUpdateQuantity: (productId: string, quantity: number) => void;
   onRemoveItem: (productId: string) => void;
   onCheckout: () => void;
@@ -18,12 +19,12 @@ export default function CartSheet({
   open,
   onOpenChange,
   items,
+  deliveryFee = 0,
   onUpdateQuantity,
   onRemoveItem,
   onCheckout,
 }: CartSheetProps) {
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const deliveryFee = 5.0;
   const total = subtotal + deliveryFee;
 
   return (
