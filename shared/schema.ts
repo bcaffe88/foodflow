@@ -396,6 +396,8 @@ export interface CartItem {
   price: number;
   quantity: number;
   notes?: string;
+  selectedSize?: string;
+  size?: string;
 }
 
 // ============================================================================
