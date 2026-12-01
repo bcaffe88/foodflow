@@ -99,63 +99,78 @@ export function registerPaymentRoutes(app: Express) {
   app.post("/api/payments/create-intent", async (req: Request, res) => {
     try {
       const schema = z.object({
-        amount: z.number().min(1),
-        customerEmail: z.string().email().optional(),
-        currency: z.string().optional().default("brl"),
-        paymentMethods: z.array(z.string()).optional(),
-        tenantSlug: z.string().optional(), // Restaurant slug to use its Stripe key
+        orderId: z.string().min(1),
       });
 
       const data = schema.parse(req.body);
+      const order = await storage.getOrder(data.orderId);
+      if (!order) return res.status(404).json({ error: "Pedido não encontrado." });
+      if (order.status !== "pending") {
+        return res.status(409).json({ error: "O pedido não está aguardando pagamento." });
+      }
+      const amount = Number(order.total);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return res.status(400).json({ error: "O total do pedido é inválido." });
+      }
+      const tenant = await storage.getTenant(order.tenantId);
+      if (!tenant || !tenant.isActive) {
+        return res.status(404).json({ error: "Restaurante não encontrado ou inativo." });
+      }
 
       // Get restaurant's Stripe account if provided
-      let tenantStripeKey = null;
-      if (data.tenantSlug) {
-        const tenant = await storage.getTenantBySlug(data.tenantSlug);
-        if (tenant?.stripeSecretKey) {
-          tenantStripeKey = tenant.stripeSecretKey;
-        }
-      }
+      const tenantStripeKey = tenant.stripeSecretKey || null;
 
       // Use restaurant's Stripe key, fallback to global
       const stripeClient = tenantStripeKey 
         ? new (await import("stripe")).default(tenantStripeKey)
         : stripe;
 
-      if (!stripeClient) {
-        return res.status(503).json({ 
-          error: "Payment service not configured",
-          clientSecret: `pi_mock_${Date.now()}`,
-          paymentIntentId: `pi_mock_${Date.now()}`,
-        });
-      }
+      if (!stripeClient) return res.status(503).json({ error: "Serviço de pagamento não configurado." });
 
       // Configurar métodos de pagamento - SOMENTE CARD (Stripe)
-      const paymentMethodTypes = data.paymentMethods || ["card"];
+      const paymentMethodTypes = ["pix", "pix_stripe"].includes(order.paymentMethod) ? ["pix"] : ["card"];
 
       const paymentIntent = await stripeClient.paymentIntents.create({
-        amount: Math.round(data.amount * 100),
-        currency: data.currency.toLowerCase(),
-        receipt_email: data.customerEmail,
+        amount: Math.round(amount * 100),
+        currency: "brl",
+        receipt_email: order.customerEmail || undefined,
         payment_method_types: paymentMethodTypes as any,
         metadata: {
-          tenantId: data.tenantSlug || "default",
-          currency: data.currency,
+          orderId: order.id,
+          tenantId: order.tenantId,
         },
-      });
+      }, { idempotencyKey: `foodflow-order-${order.id}` });
+
+      const existingPayment = await storage.getPaymentByOrder(order.id);
+      if (existingPayment) {
+        if (existingPayment.status !== "pending") {
+          return res.status(409).json({ error: "Este pedido já possui um pagamento finalizado." });
+        }
+        await storage.updatePaymentStripeId(existingPayment.id, paymentIntent.id);
+      } else {
+        await storage.createPayment({
+          tenantId: order.tenantId,
+          orderId: order.id,
+          stripePaymentIntentId: paymentIntent.id,
+          amount: amount.toFixed(2),
+          status: "pending",
+          paymentMethod: "card",
+        });
+      }
 
       res.json({
         clientSecret: paymentIntent.client_secret,
         paymentIntentId: paymentIntent.id,
+        orderId: order.id,
+        amount: amount.toFixed(2),
+        paymentMethod: order.paymentMethod,
       });
     } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
       logError("create-intent", error);
-      // Fallback: Return mock intent on error
-      res.status(500).json({ 
-        error: "Failed to create payment intent",
-        clientSecret: `pi_mock_${Date.now()}`,
-        paymentIntentId: `pi_mock_${Date.now()}`,
-      });
+      res.status(500).json({ error: "Não foi possível criar o pagamento." });
     }
   });
 
@@ -234,14 +249,19 @@ export function registerPaymentRoutes(app: Express) {
           console.log(`[Webhook] ${JSON.stringify(logEntry)}`);
 
           if (orderId) {
+            const order = await storage.getOrder(orderId);
             const payment = await storage.getPaymentByOrder(orderId);
-            if (payment) {
-              // Update payment with Stripe intent ID
+            const expectedAmount = order ? Math.round(Number(order.total) * 100) : NaN;
+            const eventTenantId = paymentIntent.metadata?.tenantId;
+            if (order && payment && paymentIntent.status === "succeeded" &&
+                payment.stripePaymentIntentId === paymentIntent.id &&
+                payment.tenantId === order.tenantId && eventTenantId === order.tenantId &&
+                expectedAmount === paymentIntent.amount && order.status === "pending") {
               await storage.updatePaymentStatus(payment.id, "completed");
-              await storage.updatePaymentStripeId(payment.id, paymentIntent.id);
-              // Mark order as confirmed when payment succeeds
               await storage.updateOrderStatus(orderId, "confirmed");
               console.log(`[Webhook] Updated order ${orderId} to confirmed status`);
+            } else {
+              console.warn(`[Webhook] Pagamento não corresponde ao pedido ${orderId}; nenhuma alteração aplicada.`);
             }
           }
           break;
@@ -264,12 +284,20 @@ export function registerPaymentRoutes(app: Express) {
           console.log(`[Webhook] ${JSON.stringify(logEntry)}`);
 
           if (orderId) {
+            const order = await storage.getOrder(orderId);
             const payment = await storage.getPaymentByOrder(orderId);
-            if (payment) {
+            if (order && payment && paymentIntent.status === "requires_payment_method" &&
+                payment.stripePaymentIntentId === paymentIntent.id &&
+                payment.tenantId === order.tenantId &&
+                paymentIntent.metadata?.tenantId === order.tenantId &&
+                Math.round(Number(order.total) * 100) === paymentIntent.amount &&
+                order.status === "pending") {
               await storage.updatePaymentStatus(payment.id, "failed");
               // Mark order as cancelled when payment fails
               await storage.updateOrderStatus(orderId, "cancelled");
               console.log(`[Webhook] Updated order ${orderId} to cancelled status`);
+            } else {
+              console.warn(`[Webhook] Falha de pagamento não corresponde ao pedido ${orderId}; nenhuma alteração aplicada.`);
             }
           }
           break;
