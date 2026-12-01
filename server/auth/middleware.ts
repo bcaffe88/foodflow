@@ -59,9 +59,22 @@ export function requireTenantAccess(req: AuthRequest, res: Response, next: NextF
     return next();
   }
 
-  // Restaurant owner must have a tenant
-  if (req.user.role === "restaurant_owner" && !req.user.tenantId) {
-    return res.status(403).json({ error: "No restaurant associated with this account" });
+  // Apenas proprietários vinculados a um restaurante podem acessar as rotas do tenant.
+  if (req.user.role !== "restaurant_owner" || !req.user.tenantId) {
+    return res.status(403).json({ error: "Conta sem restaurante autorizado" });
+  }
+
+  const requestedTenantIds = [
+    req.params?.tenantId,
+    req.params?.restaurantId,
+    req.query?.tenantId,
+    req.query?.restaurantId,
+    req.body?.tenantId,
+    req.body?.restaurantId,
+  ].filter((value): value is string => typeof value === "string" && value.length > 0);
+
+  if (requestedTenantIds.some((tenantId) => tenantId !== req.user!.tenantId)) {
+    return res.status(403).json({ error: "Acesso negado a outro restaurante" });
   }
 
   next();
