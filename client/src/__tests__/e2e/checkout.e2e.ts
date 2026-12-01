@@ -127,15 +127,12 @@ test.describe('Testes de API Críticos', () => {
     expect(data.length).toBeGreaterThan(0);
   });
 
-  test('POST /api/payments/create-intent deve retornar clientSecret', async ({ request }: any) => {
+  test('POST /api/payments/create-intent deve rejeitar total informado sem pedido', async ({ request }: any) => {
     const response = await request.post('http://localhost:5000/api/payments/create-intent', {
       data: { amount: 50.00 }
     });
     
-    expect(response.status()).toBe(200);
-    const data = await response.json();
-    expect(data).toHaveProperty('clientSecret');
-    expect(data).toHaveProperty('paymentIntentId');
+    expect(response.status()).toBe(400);
   });
 
   test('POST /api/auth/login deve autenticar admin', async ({ request }: any) => {
