@@ -50,7 +50,7 @@ ENV PORT=5000
 ENV HOST=0.0.0.0
 
 # Use dumb-init to run the app
-ENTRYPOINT ["/usr/sbin/dumb-init", "--"]
+ENTRYPOINT ["dumb-init", "--"]
 
 # Start the application
 # Note: package.json has "type": "module", so Node automatically treats .js files as ESM
