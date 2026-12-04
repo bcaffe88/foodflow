@@ -3,6 +3,7 @@ import { hash, compare } from "bcryptjs";
 import { z } from "zod";
 import { storage } from "../storage";
 import { generateTokens } from "./jwt";
+import { requireJwtConfiguration } from "./middleware";
 
 const kitchenLoginSchema = z.object({
   email: z.string().email(),
@@ -18,7 +19,7 @@ const kitchenStaffSchema = z.object({
 
 export function registerKitchenAuthRoutes(app: Express) {
   // Kitchen staff login with tenant ID
-  app.post("/api/kitchen/auth/login", async (req, res) => {
+  app.post("/api/kitchen/auth/login", requireJwtConfiguration, async (req, res) => {
     try {
       const data = kitchenLoginSchema.parse(req.body);
       const { tenantId } = req.body;
@@ -67,7 +68,7 @@ export function registerKitchenAuthRoutes(app: Express) {
   });
 
   // Kitchen staff auto-login (no tenant ID needed - auto-syncs with restaurant)
-  app.post("/api/auth/kitchen-login", async (req, res) => {
+  app.post("/api/auth/kitchen-login", requireJwtConfiguration, async (req, res) => {
     try {
       const data = kitchenLoginSchema.parse(req.body);
 

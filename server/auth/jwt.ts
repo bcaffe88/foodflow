@@ -1,7 +1,6 @@
 import jwt from "jsonwebtoken";
 import type { User } from "@shared/schema";
 
-
 const JWT_SECRET_MIN_LENGTH = 32;
 
 export class AuthConfigurationError extends Error {
@@ -23,9 +22,9 @@ function getJwtSecret(): string {
   }
   return configuredSecret;
 }
+
 const JWT_EXPIRES_IN = "7d";
 const REFRESH_TOKEN_EXPIRES_IN = "30d";
-
 
 export interface TokenPayload {
   userId?: string; // Compatibilidade com tokens anteriores
@@ -35,12 +34,10 @@ export interface TokenPayload {
   tenantId?: string;
 }
 
-
 export interface AuthTokens {
   accessToken: string;
   refreshToken: string;
 }
-
 
 export function generateTokens(user: Partial<User> & Pick<User, 'id' | 'email' | 'role'>): AuthTokens {
   const secret = getJwtSecret();
@@ -51,20 +48,16 @@ export function generateTokens(user: Partial<User> & Pick<User, 'id' | 'email' |
     tenantId: (user as any).tenantId || undefined,
   };
 
-
   const accessToken = jwt.sign(payload, secret, {
     expiresIn: JWT_EXPIRES_IN,
   });
-
 
   const refreshToken = jwt.sign(payload, secret, {
     expiresIn: REFRESH_TOKEN_EXPIRES_IN,
   });
 
-
   return { accessToken, refreshToken };
 }
-
 
 export function verifyToken(token: string): TokenPayload | null {
   // Tokens simulados são aceitos somente fora de produção.
@@ -91,3 +84,15 @@ export function verifyToken(token: string): TokenPayload | null {
   } catch (error) {
     return null;
   }
+}
+
+export function refreshAccessToken(refreshToken: string): string | null {
+  const payload = verifyToken(refreshToken);
+  if (!payload) return null;
+
+  const newAccessToken = jwt.sign(payload, getJwtSecret(), {
+    expiresIn: JWT_EXPIRES_IN,
+  });
+
+  return newAccessToken;
+}

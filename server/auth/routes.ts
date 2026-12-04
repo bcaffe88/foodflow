@@ -3,7 +3,7 @@ import { hash, compare } from "bcryptjs";
 import { z } from "zod";
 import { storage } from "../storage";
 import { generateTokens, refreshAccessToken } from "./jwt";
-import { authenticate, type AuthRequest } from "./middleware";
+import { authenticate, requireJwtConfiguration, type AuthRequest } from "./middleware";
 
 const registerSchema = z.object({
   email: z.string().email(),
@@ -24,7 +24,7 @@ const refreshSchema = z.object({
 
 export function registerAuthRoutes(app: Express) {
   // Public registration (customers and drivers)
-  app.post("/api/auth/register", async (req, res) => {
+  app.post("/api/auth/register", requireJwtConfiguration, async (req, res) => {
     try {
       const data = registerSchema.parse(req.body);
       
@@ -83,7 +83,7 @@ export function registerAuthRoutes(app: Express) {
   });
 
   // Login
-  app.post("/api/auth/login", async (req, res) => {
+  app.post("/api/auth/login", requireJwtConfiguration, async (req, res) => {
     try {
       const data = loginSchema.parse(req.body);
 
@@ -127,7 +127,7 @@ export function registerAuthRoutes(app: Express) {
   });
 
   // Refresh token
-  app.post("/api/auth/refresh", async (req, res) => {
+  app.post("/api/auth/refresh", requireJwtConfiguration, async (req, res) => {
     try {
       const data = refreshSchema.parse(req.body);
       
