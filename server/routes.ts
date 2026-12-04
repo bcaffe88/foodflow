@@ -1,5 +1,6 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
+import { isJwtSecretConfigured } from "./auth/jwt";
 import { registerAuthRoutes } from "./auth/routes";
 import { registerKitchenAuthRoutes } from "./auth/kitchen-auth";
 import { registerPaymentRoutes } from "./payment/routes";
@@ -120,6 +121,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Health check endpoint for deployment monitoring
   app.get("/api/health", (_req, res) => {
     res.status(200).json({ status: "ok", timestamp: new Date().toISOString() });
+  });
+
+  // Liveness confirma que o processo responde; readiness também exige autenticação configurada.
+  app.get("/api/health/live", (_req, res) => {
+    res.status(200).json({ status: "alive", timestamp: new Date().toISOString() });
+  });
+
+  app.get("/api/health/ready", (_req, res) => {
+    const ready = isJwtSecretConfigured();
+    res.status(ready ? 200 : 503).json({
+      status: ready ? "ready" : "unavailable",
+      timestamp: new Date().toISOString(),
+    });
   });
 
   // Debug endpoint to check environment

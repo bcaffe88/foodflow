@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import { verifyToken } from "./jwt";
+import { isJwtSecretConfigured, verifyToken } from "./jwt";
 
 export interface AuthRequest extends Request {
   user?: {
@@ -12,6 +12,10 @@ export interface AuthRequest extends Request {
 }
 
 export function authenticate(req: AuthRequest, res: Response, next: NextFunction) {
+  if (!isJwtSecretConfigured()) {
+    return res.status(503).json({ error: "Autenticação temporariamente indisponível." });
+  }
+
   const authHeader = req.headers.authorization;
   
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -32,6 +36,14 @@ export function authenticate(req: AuthRequest, res: Response, next: NextFunction
     role: payload.role,
     tenantId: payload.tenantId,
   };
+  next();
+}
+
+export function requireJwtConfiguration(_req: Request, res: Response, next: NextFunction) {
+  if (!isJwtSecretConfigured()) {
+    return res.status(503).json({ error: "Autenticação temporariamente indisponível." });
+  }
+
   next();
 }
 
