@@ -1,0 +1,230 @@
+'use strict';
+const { criarPixMock } = require('./pix');
+
+// Máquina de estados do pedido e transições permitidas.
+const TRANSICOES = {
+  aguardando_confirmacao: ['aguardando_pagamento', 'cancelado'],
+  aguardando_pagamento: ['aceito', 'cancelado'],
+  aceito: ['preparo', 'cancelado'],
+  preparo: ['saiu_entrega', 'cancelado'],
+  saiu_entrega: ['entregue'],
+  entregue: [],
+  cancelado: [],
+};
+
+const normalizar = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const brl = (centavos) => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new Date(), limiteMensagensPorMinuto = 5 } = {}) {
+  if (!catalogo) throw new Error('catalogo é obrigatório');
+  const carrinhos = new Map(); // `${tenantId}:${telefone}` -> { itens: [...] }
+  const pedidos = new Map();   // pedidoId -> pedido
+  const mensagensVistas = new Set(); // idempotência de webhook
+  const janelasFlood = new Map();    // conversa -> [timestamps ms]
+  const handoffs = [];
+  let seqPedido = 0;
+
+  const chave = (telefone) => `${catalogo.tenantId}:${telefone}`;
+  const itemPorId = (id) => catalogo.itens.find((i) => i.id === id);
+  const carrinhoDe = (telefone) => {
+    if (!carrinhos.has(chave(telefone))) carrinhos.set(chave(telefone), { itens: [] });
+    return carrinhos.get(chave(telefone));
+  };
+  const dentroDoHorario = (data = agora()) => {
+    const h = data.getHours();
+    const { abre, fecha } = catalogo.horario;
+    return abre <= fecha ? (h >= abre && h < fecha) : (h >= abre || h < fecha);
+  };
+
+  // Preço de uma linha SEMPRE recalculado do catálogo (nunca de texto livre).
+  function precoLinha(linha) {
+    const item = itemPorId(linha.itemId);
+    const tamanho = item.tamanhos.find((t) => t.id === linha.tamanhoId);
+    let unitario = tamanho.precoCentavos;
+    for (const adId of linha.adicionais) {
+      unitario += item.adicionais.find((a) => a.id === adId).precoCentavos;
+    }
+    return { unitarioCentavos: unitario, totalCentavos: unitario * linha.quantidade };
+  }
+  function linhasDetalhadas(telefone) {
+    return carrinhoDe(telefone).itens.map((linha, indice) => {
+      const item = itemPorId(linha.itemId);
+      const tamanho = item.tamanhos.find((t) => t.id === linha.tamanhoId);
+      const { unitarioCentavos, totalCentavos } = precoLinha(linha);
+      return {
+        indice, itemId: linha.itemId, nome: item.nome, tamanho: tamanho.nome,
+        adicionais: linha.adicionais.map((id) => item.adicionais.find((a) => a.id === id).nome),
+        quantidade: linha.quantidade, unitarioCentavos, totalCentavos,
+      };
+    });
+  }
+  const subtotal = (telefone) => linhasDetalhadas(telefone).reduce((s, l) => s + l.totalCentavos, 0);
+
+  // ---- Ferramentas do agente (funções puras sobre o estado local) ----
+  function listar_categoria(categoriaId) {
+    const categoria = catalogo.categorias.find((c) => c.id === categoriaId);
+    if (!categoria) return { ok: false, erro: 'categoria_nao_encontrada' };
+    return {
+      ok: true, categoria: categoria.nome,
+      itens: catalogo.itens.filter((i) => i.categoriaId === categoriaId).map((i) => ({
+        id: i.id, nome: i.nome, descricao: i.descricao, disponivel: i.disponivel,
+        tamanhos: i.tamanhos.map((t) => ({ id: t.id, nome: t.nome, preco: brl(t.precoCentavos) })),
+        adicionais: i.adicionais.map((a) => ({ id: a.id, nome: a.nome, preco: brl(a.precoCentavos) })),
+      })),
+    };
+  }
+  function buscar_item(termo) {
+    const t = normalizar(termo);
+    const achados = catalogo.itens.filter((i) => normalizar(i.nome).includes(t) || normalizar(i.descricao).includes(t));
+    return { ok: true, itens: achados.map((i) => ({ id: i.id, nome: i.nome, disponivel: i.disponivel })) };
+  }
+  function adicionar_ao_carrinho(telefone, { itemId, tamanhoId, adicionais = [], quantidade = 1 } = {}) {
+    const item = itemPorId(itemId);
+    if (!item) return { ok: false, erro: 'item_nao_encontrado' };
+    if (!item.disponivel) return { ok: false, erro: 'item_indisponivel', nome: item.nome };
+    const tamanho = item.tamanhos.find((t) => t.id === tamanhoId) || (item.tamanhos.length === 1 ? item.tamanhos[0] : null);
+    if (!tamanho) return { ok: false, erro: 'tamanho_invalido', tamanhos: item.tamanhos.map((t) => t.id) };
+    for (const adId of adicionais) {
+      if (!item.adicionais.some((a) => a.id === adId)) return { ok: false, erro: 'adicional_invalido', adicional: adId };
+    }
+    if (!Number.isInteger(quantidade) || quantidade < 1 || quantidade > 50) return { ok: false, erro: 'quantidade_invalida' };
+    const carrinho = carrinhoDe(telefone);
+    const existente = carrinho.itens.find((l) => l.itemId === itemId && l.tamanhoId === tamanho.id
+      && JSON.stringify([...l.adicionais].sort()) === JSON.stringify([...adicionais].sort()));
+    if (existente) existente.quantidade += quantidade;
+    else carrinho.itens.push({ itemId, tamanhoId: tamanho.id, adicionais: [...adicionais], quantidade });
+    return { ok: true, resumo: resumo_pedido(telefone) };
+  }
+  function remover_item(telefone, indice) {
+    const carrinho = carrinhoDe(telefone);
+    if (!carrinho.itens[indice]) return { ok: false, erro: 'indice_invalido' };
+    const [removido] = carrinho.itens.splice(indice, 1);
+    return { ok: true, removido: removido.itemId, resumo: resumo_pedido(telefone) };
+  }
+  function calcular_entrega(bairro) {
+    const taxa = catalogo.taxasEntrega[normalizar(bairro)];
+    if (taxa === undefined) return { ok: false, erro: 'bairro_nao_atendido', bairros: Object.keys(catalogo.taxasEntrega) };
+    return { ok: true, bairro, taxaCentavos: taxa, taxa: brl(taxa) };
+  }
+  function resumo_pedido(telefone, bairro) {
+    const linhas = linhasDetalhadas(telefone);
+    const sub = subtotal(telefone);
+    let entrega = null;
+    if (bairro) {
+      const calc = calcular_entrega(bairro);
+      entrega = calc.ok ? calc.taxaCentavos : null;
+    }
+    return {
+      ok: true, linhas, subtotalCentavos: sub, subtotal: brl(sub),
+      taxaEntregaCentavos: entrega,
+      totalCentavos: entrega === null ? null : sub + entrega,
+      total: entrega === null ? null : brl(sub + entrega),
+    };
+  }
+  function fechar_pedido(telefone, { bairro, endereco, confirmado = false } = {}) {
+    if (!dentroDoHorario()) return { ok: false, erro: 'fora_do_horario', horario: catalogo.horario };
+    const linhas = linhasDetalhadas(telefone);
+    if (linhas.length === 0) return { ok: false, erro: 'carrinho_vazio' };
+    if (!endereco) return { ok: false, erro: 'endereco_obrigatorio' };
+    const entrega = calcular_entrega(bairro);
+    if (!entrega.ok) return entrega;
+    const resumo = resumo_pedido(telefone, bairro);
+    // Confirmação explícita é obrigatória: sem ela, devolve só o resumo.
+    if (confirmado !== true) return { ok: false, erro: 'confirmacao_necessaria', resumo };
+    seqPedido += 1;
+    const pedido = {
+      id: `PED-${String(seqPedido).padStart(4, '0')}`,
+      tenantId: catalogo.tenantId, telefone, linhas,
+      subtotalCentavos: resumo.subtotalCentavos,
+      taxaEntregaCentavos: entrega.taxaCentavos,
+      totalCentavos: resumo.totalCentavos,
+      bairro, endereco, status: 'aguardando_confirmacao',
+      historico: [{ status: 'aguardando_confirmacao', em: agora().toISOString() }],
+      criadoEm: agora().toISOString(),
+    };
+    pedidos.set(pedido.id, pedido);
+    transicionar(pedido, 'aguardando_pagamento'); // cliente já confirmou explicitamente
+    carrinhos.delete(chave(telefone));
+    return { ok: true, pedido: structuredClone(pedido) };
+  }
+  function transicionar(pedido, novoStatus) {
+    const permitidas = TRANSICOES[pedido.status] || [];
+    if (!permitidas.includes(novoStatus)) {
+      return { ok: false, erro: 'transicao_invalida', de: pedido.status, para: novoStatus, permitidas };
+    }
+    pedido.status = novoStatus;
+    pedido.historico.push({ status: novoStatus, em: agora().toISOString() });
+    return { ok: true, pedido: structuredClone(pedido) };
+  }
+  function avancar_status(pedidoId, novoStatus) {
+    const pedido = pedidos.get(pedidoId);
+    if (!pedido) return { ok: false, erro: 'pedido_nao_encontrado' };
+    return transicionar(pedido, novoStatus);
+  }
+  function gerar_pix(pedidoId) {
+    const pedido = pedidos.get(pedidoId);
+    if (!pedido) return { ok: false, erro: 'pedido_nao_encontrado' };
+    if (pedido.status !== 'aguardando_pagamento') return { ok: false, erro: 'pedido_nao_aguarda_pagamento', status: pedido.status };
+    const cobranca = pixProvider.criarCobranca({
+      pedidoId, valorCentavos: pedido.totalCentavos,
+      descricao: `Pedido ${pedidoId} - ${catalogo.nome}`,
+    });
+    pedido.pix = cobranca;
+    return { ok: true, pix: cobranca, total: brl(pedido.totalCentavos) };
+  }
+  // Chamado pelo webhook do provedor Pix (aqui, manualmente/mock nos testes).
+  function confirmar_pagamento(pedidoId) {
+    const pedido = pedidos.get(pedidoId);
+    if (!pedido) return { ok: false, erro: 'pedido_nao_encontrado' };
+    return transicionar(pedido, 'aceito');
+  }
+  function consultar_status(pedidoId) {
+    const pedido = pedidos.get(pedidoId);
+    if (!pedido) return { ok: false, erro: 'pedido_nao_encontrado' };
+    return { ok: true, pedidoId, status: pedido.status, total: brl(pedido.totalCentavos), historico: structuredClone(pedido.historico) };
+  }
+  function chamar_humano(telefone, motivo = 'cliente_pediu') {
+    const registro = { tenantId: catalogo.tenantId, telefone, motivo, em: agora().toISOString() };
+    handoffs.push(registro);
+    return { ok: true, handoff: registro, mensagem: 'Um atendente humano vai continuar esta conversa.' };
+  }
+
+  // ---- Proteções herdadas da Sofia ----
+  function registrar_mensagem(telefone) { // anti-flood simples: N mensagens/minuto por conversa
+    const agoraMs = agora().getTime();
+    const janela = (janelasFlood.get(chave(telefone)) || []).filter((t) => agoraMs - t < 60_000);
+    janela.push(agoraMs);
+    janelasFlood.set(chave(telefone), janela);
+    return { ok: janela.length <= limiteMensagensPorMinuto, bloqueado: janela.length > limiteMensagensPorMinuto, mensagensNoMinuto: janela.length };
+  }
+
+  // ---- Webhook WhatsApp (formato Meta), sem chamar API externa ----
+  // Retorna mensagens novas; duplicadas (mesmo message id) são ignoradas.
+  function processar_webhook_meta(payload) {
+    const novas = [];
+    let duplicadas = 0;
+    for (const entry of payload?.entry || []) {
+      for (const change of entry.changes || []) {
+        for (const msg of change.value?.messages || []) {
+          if (mensagensVistas.has(msg.id)) { duplicadas += 1; continue; }
+          mensagensVistas.add(msg.id);
+          novas.push({
+            id: msg.id, telefone: msg.from, tipo: msg.type,
+            texto: msg.text?.body || null, timestamp: msg.timestamp || null,
+          });
+        }
+      }
+    }
+    return { ok: true, novas, duplicadas };
+  }
+
+  return {
+    listar_categoria, buscar_item, adicionar_ao_carrinho, remover_item,
+    resumo_pedido, calcular_entrega, fechar_pedido, gerar_pix,
+    confirmar_pagamento, avancar_status, consultar_status, chamar_humano,
+    registrar_mensagem, dentroDoHorario, processar_webhook_meta,
+    _estado: { carrinhos, pedidos, handoffs },
+  };
+}
+
+module.exports = { criarAgente, TRANSICOES };

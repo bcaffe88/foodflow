@@ -1,0 +1,15 @@
+{
+  "description": "FoodFlow MVP agente: servidor HTTP, Stripe e n8n (sem dependencias externas)",
+  "engines": {
+    "node": ">=18"
+  },
+  "name": "foodflow-mvp-agente",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "demo": "node demo.js"
+  },
+  "type": "commonjs",
+  "version": "0.2.0"
+}
