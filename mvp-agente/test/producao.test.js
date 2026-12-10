@@ -38,7 +38,7 @@ test('health e fluxo HTTP completo até status', async (t) => {
   const st = await (await fetch(`${base}/api/status/${id}`)).json();
   assert.equal(st.status, 'aguardando_pagamento');
   const pag = await post(base, '/api/pedido/gerar-pagamento', { pedidoId: id });
-  assert.equal(pag.corpo.mock, true); // sem chave: nenhuma cobrança
+  assert.equal(pag.corpo.pagamentoOnline, false); // sem Stripe do restaurante: sem pagamento online
 });
 
 test('webhook WhatsApp HTTP com idempotência', async (t) => {

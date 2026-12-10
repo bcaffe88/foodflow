@@ -5,13 +5,25 @@ const { catalogoExemplo } = require('./catalogo');
 const { criarStripe } = require('./stripe');
 const { criarN8n } = require('./n8n');
 const { criarPersistencia } = require('./persistencia');
+const { criarTenants } = require('./tenants');
+const { paginaConfiguracoes } = require('./onboarding');
 
-function criarServidor({ agente, stripe = criarStripe(), n8n = criarN8n(),
-  env = process.env, persistencia } = {}) {
+function criarServidor({ agente, stripe, n8n = criarN8n(),
+  env = process.env, persistencia, tenants, fetchImpl } = {}) {
+  // Stripe da PLATAFORMA (assinatura FoodFlow): só do ambiente.
+  const stripePlataforma = stripe || criarStripe({ secretKey: env.STRIPE_SECRET_KEY,
+    webhookSecret: env.STRIPE_WEBHOOK_SECRET, fetchImpl });
   // DATABASE_URL presente -> Postgres multi-tenant; sem ela -> memória.
   const pers = persistencia || (agente ? null : criarPersistencia({ databaseUrl: env.DATABASE_URL }));
   const ag = agente || criarAgente({ catalogo: catalogoExemplo, persistencia: pers });
   const producao = env.NODE_ENV === 'production';
+  const tenantsSvc = tenants || criarTenants({ persistencia: pers, catalogo: catalogoExemplo, env });
+  const tenantAtual = catalogoExemplo.tenantId;
+  const autorizado = (req) => {
+    const chave = env.API_KEY || env.ADMIN_API_KEY;
+    if (!chave) return !producao; // em produção sem API_KEY, rotas sensíveis fechadas
+    return req.headers['x-api-key'] === chave;
+  };
 
   const responder = (res, status, obj) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -23,7 +35,12 @@ function criarServidor({ agente, stripe = criarStripe(), n8n = criarN8n(),
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
-  const evento = (tipo, dados) => { n8n.enviarEvento(tipo, dados).catch(() => {}); };
+  const evento = async (tipo, dados = {}) => {
+    const tid = dados.tenant_id || dados.tenantId || tenantAtual;
+    const perfil = await tenantsSvc.obter(tid).catch(() => null);
+    return n8n.enviarEvento(tipo, { ...dados, tenant_id: tid, restaurante: perfil?.nome || tid })
+      .catch(() => {});
+  };
 
   // Ferramentas do agente expostas via POST /api/pedido/<nome>
   const ferramentas = {
@@ -40,9 +57,18 @@ function criarServidor({ agente, stripe = criarStripe(), n8n = criarN8n(),
     'gerar-pagamento': async (b) => {
       const pedido = ag._estado.pedidos.get(b.pedidoId);
       if (!pedido) return { ok: false, erro: 'pedido_nao_encontrado' };
+      if (b.tenantId && b.tenantId !== pedido.tenantId) return { ok: false, erro: 'tenant_nao_corresponde' };
       if (pedido.status !== 'aguardando_pagamento') return { ok: false, erro: 'pedido_nao_aguarda_pagamento', status: pedido.status };
-      return stripe.criarSessaoPagamento({ pedidoId: pedido.id, valorCentavos: pedido.totalCentavos,
-        descricao: `Pedido ${pedido.id}` });
+      // Pedido paga na Stripe DO RESTAURANTE (chave do tenant), nunca na plataforma.
+      const chaveTenant = await tenantsSvc.segredo(pedido.tenantId, 'stripe');
+      if (!chaveTenant) return { ok: true, pagamentoOnline: false, pedidoId: pedido.id,
+        erro: 'pagamento_online_nao_configurado',
+        aviso: 'Este restaurante ainda nao configurou a Stripe dele: o pedido segue sem pagamento online (combine Pix/na entrega). Configure em /configuracoes/' + pedido.tenantId };
+      const stripeTenant = criarStripe({ secretKey: chaveTenant, fetchImpl,
+        baseUrl: env.PUBLIC_BASE_URL || 'http://localhost:3000' });
+      const r = await stripeTenant.criarSessaoPagamento({ pedidoId: pedido.id, tenantId: pedido.tenantId,
+        valorCentavos: pedido.totalCentavos, descricao: `Pedido ${pedido.id}` });
+      return { ...r, pagamentoOnline: r.ok, tenantId: pedido.tenantId };
     },
     'avancar-status': (b) => { const r = ag.avancar_status(b.pedidoId, b.status);
       if (r.ok) evento('status_mudou', { pedidoId: b.pedidoId, status: b.status }); return r; },
@@ -57,7 +83,7 @@ function criarServidor({ agente, stripe = criarStripe(), n8n = criarN8n(),
 
       if (req.method === 'GET' && caminho === '/health') {
         return responder(res, 200, { ok: true, servico: 'foodflow-mvp-agente',
-          stripe: stripe.modo, n8n: n8n.modo, persistencia: ag.persistenciaModo || 'memoria', ambiente: producao ? 'production' : 'development' });
+          stripe: stripePlataforma.modo, n8n: n8n.modo, persistencia: ag.persistenciaModo || 'memoria', ambiente: producao ? 'production' : 'development' });
       }
       // Verificação do webhook WhatsApp (Meta)
       if (req.method === 'GET' && caminho === '/webhooks/whatsapp') {
@@ -71,23 +97,46 @@ function criarServidor({ agente, stripe = criarStripe(), n8n = criarN8n(),
       if (req.method === 'POST' && caminho === '/webhooks/whatsapp') {
         const corpo = JSON.parse((await lerCorpo(req)) || '{}');
         const r = ag.processar_webhook_meta(corpo);
-        for (const m of r.novas) ag.registrar_mensagem(m.telefone);
-        return responder(res, 200, r);
+        const perfil = await tenantsSvc.obter(tenantAtual);
+        for (const m of r.novas) {
+          ag.registrar_mensagem(m.telefone);
+          const debito = await tenantsSvc.debitarCredito(tenantAtual);
+          m.creditos = debito.ok ? { fonte: debito.fonte, saldo: debito.saldo }
+            : { bloqueado: true, mensagem: debito.mensagem };
+          if (debito.ok) evento('mensagem_recebida', { tenant_id: tenantAtual, telefone: m.telefone,
+            texto: m.texto, system_prompt: tenantsSvc.gerarPrompt(perfil, catalogoExemplo) });
+        }
+        return responder(res, 200, { ...r, tenant_id: tenantAtual, restaurante: perfil?.nome });
       }
       if (req.method === 'POST' && caminho === '/webhooks/stripe') {
         const raw = await lerCorpo(req);
-        if (!stripe.temWebhookSecret) {
-          // Modo seguro: sem segredo, em produção recusa; fora dela, só mock explícito.
-          if (producao) return responder(res, 503, { ok: false, erro: 'webhook_secret_nao_configurado' });
-          return responder(res, 200, { ok: true, mock: true, aviso: 'sem STRIPE_WEBHOOK_SECRET: evento ignorado' });
+        let eventoStripe = {};
+        try { eventoStripe = JSON.parse(raw || '{}'); } catch { return responder(res, 400, { ok: false, erro: 'json_invalido' }); }
+        const meta = eventoStripe.data?.object?.metadata || {};
+        // Assinatura valida com segredo da plataforma OU do restaurante do evento.
+        let verificado = stripePlataforma.verificarAssinatura(raw, req.headers['stripe-signature']).ok;
+        if (!verificado && meta.tenantId) {
+          const segredoTenant = await tenantsSvc.segredo(meta.tenantId, 'stripeWebhook');
+          if (segredoTenant) verificado = criarStripe({ secretKey: '', webhookSecret: segredoTenant })
+            .verificarAssinatura(raw, req.headers['stripe-signature']).ok;
         }
-        const verif = stripe.verificarAssinatura(raw, req.headers['stripe-signature']);
-        if (!verif.ok) return responder(res, 400, { ok: false, erro: verif.erro });
-        const eventoStripe = JSON.parse(raw || '{}');
-        const pedidoId = stripe.pedidoPagoDoEvento(eventoStripe);
+        if (!verificado) {
+          if (!stripePlataforma.temWebhookSecret && producao && !meta.tenantId) {
+            return responder(res, 503, { ok: false, erro: 'webhook_secret_nao_configurado' });
+          }
+          if (!producao && !stripePlataforma.temWebhookSecret && !meta.tenantId) {
+            return responder(res, 200, { ok: true, mock: true, aviso: 'sem segredo de webhook: evento ignorado' });
+          }
+          return responder(res, 400, { ok: false, erro: 'assinatura_invalida' });
+        }
+        if (meta.tipo === 'assinatura') {
+          evento('assinatura_paga', { tenant_id: meta.tenantId });
+          return responder(res, 200, { ok: true, assinatura: meta.tenantId || null });
+        }
+        const pedidoId = stripePlataforma.pedidoPagoDoEvento(eventoStripe);
         if (!pedidoId) return responder(res, 200, { ok: true, ignorado: eventoStripe.type || null });
         const r = ag.confirmar_pagamento(pedidoId); // aguardando_pagamento -> aceito
-        if (r.ok) evento('pagamento_confirmado', { pedidoId });
+        if (r.ok) evento('pagamento_confirmado', { pedidoId, tenant_id: meta.tenantId || tenantAtual });
         return responder(res, r.ok ? 200 : 409, r);
       }
       const statusMatch = caminho.match(/^\/api\/status\/(.+)$/);
@@ -106,12 +155,48 @@ function criarServidor({ agente, stripe = criarStripe(), n8n = criarN8n(),
         const r = await fn(corpo);
         return responder(res, r && r.ok === false ? 422 : 200, r);
       }
+      const configPagina = caminho.match(/^\/configuracoes\/([a-z0-9-_]+)$/);
+      if (req.method === 'GET' && configPagina) {
+        const perfil = await tenantsSvc.obter(configPagina[1]);
+        if (!perfil) return responder(res, 404, { ok: false, erro: 'tenant_invalido' });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end(paginaConfiguracoes(tenantsSvc.visaoPublica(perfil)));
+      }
+      const tenantMatch = caminho.match(/^\/api\/tenant\/([a-z0-9-_]+)\/(configuracoes|prompt|creditos|creditos\/recarregar|creditos\/debitar)$/);
+      if (tenantMatch) {
+        if (!autorizado(req)) return responder(res, 401, { ok: false, erro: 'api_key_invalida_ou_nao_configurada' });
+        const [, tid, acao] = tenantMatch;
+        const perfil = await tenantsSvc.obter(tid);
+        if (!perfil) return responder(res, 404, { ok: false, erro: 'tenant_invalido' });
+        if (req.method === 'GET' && acao === 'configuracoes') return responder(res, 200, { ok: true, configuracao: tenantsSvc.visaoPublica(perfil) });
+        if (req.method === 'GET' && acao === 'prompt') return responder(res, 200, { ok: true, tenant_id: tid,
+          restaurante: perfil.nome, system_prompt: tenantsSvc.gerarPrompt(perfil, tid === tenantAtual ? catalogoExemplo : null) });
+        if (req.method === 'GET' && acao === 'creditos') return responder(res, 200, { ok: true, tenant_id: tid,
+          saldo: perfil.creditos, custoPorMensagem: perfil.custoPorMensagem,
+          fonte: perfil.segredos.openai ? 'chave_openai_propria' : 'creditos_foodflow' });
+        if (req.method === 'POST') {
+          const corpo = JSON.parse((await lerCorpo(req)) || '{}');
+          const r = acao === 'configuracoes' ? await tenantsSvc.atualizarConfiguracao(tid, corpo)
+            : acao === 'creditos/recarregar' ? await tenantsSvc.recarregarCreditos(tid, corpo)
+            : await tenantsSvc.debitarCredito(tid, corpo);
+          return responder(res, r.ok ? 200 : 422, r);
+        }
+        return responder(res, 405, { ok: false, erro: 'metodo_nao_permitido' });
+      }
+      if (req.method === 'POST' && caminho === '/api/assinatura/checkout') {
+        if (!autorizado(req)) return responder(res, 401, { ok: false, erro: 'api_key_invalida_ou_nao_configurada' });
+        const corpo = JSON.parse((await lerCorpo(req)) || '{}');
+        if (!corpo.tenantId || !(await tenantsSvc.obter(corpo.tenantId))) return responder(res, 422, { ok: false, erro: 'tenant_invalido' });
+        const r = await stripePlataforma.criarSessaoAssinatura({ tenantId: corpo.tenantId,
+          valorCentavos: corpo.valorCentavos });
+        return responder(res, r.ok ? 200 : 422, r);
+      }
       return responder(res, 404, { ok: false, erro: 'rota_nao_encontrada' });
     } catch (e) {
       return responder(res, 400, { ok: false, erro: 'requisicao_invalida', detalhe: e.message });
     }
   });
-  return { server, agente: ag, persistencia: pers };
+  return { server, agente: ag, persistencia: pers, tenants: tenantsSvc };
 }
 
 if (require.main === module) {

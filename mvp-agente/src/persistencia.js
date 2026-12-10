@@ -12,6 +12,7 @@ function criarPersistenciaMemoria() {
   const mensagens = new Set(); // `${tenant}:${mensagemId}`
   const handoffs = [];
   const contadores = new Map();
+  const tenants = new Map();
   return {
     modo: 'memoria',
     async init() {},
@@ -47,8 +48,10 @@ function criarPersistenciaMemoria() {
     async carregarHandoffs(tenantId) { return handoffs.filter((h) => h.tenantId === tenantId).map(clone); },
     async salvarContador(tenantId, ultimo) { contadores.set(tenantId, ultimo); },
     async carregarContador(tenantId) { return contadores.get(tenantId) || 0; },
+    async salvarTenant(perfil) { tenants.set(perfil.tenantId, clone(perfil)); },
+    async carregarTenant(tenantId) { const t = tenants.get(tenantId); return t ? clone(t) : null; },
     async fechar() {},
-    _dados: { carrinhos, pedidos, mensagens, handoffs, contadores },
+    _dados: { carrinhos, pedidos, mensagens, handoffs, contadores, tenants },
   };
 }
 
@@ -75,6 +78,9 @@ const DDL = [
      criado_em TIMESTAMPTZ NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS foodflow_contadores (
      tenant_id TEXT PRIMARY KEY, ultimo_pedido INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS foodflow_tenants (
+     tenant_id TEXT PRIMARY KEY, dados JSONB NOT NULL,
+     atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now())`,
 ];
 
 function sslPara(connectionString) {
@@ -152,6 +158,15 @@ function criarPersistenciaPostgres({ connectionString, poolImpl } = {}) {
     async carregarContador(tenantId) {
       const r = await q('SELECT ultimo_pedido FROM foodflow_contadores WHERE tenant_id = $1', [tenantId]);
       return r.rows[0] ? Number(r.rows[0].ultimo_pedido) : 0;
+    },
+    async salvarTenant(perfil) {
+      await q(`INSERT INTO foodflow_tenants (tenant_id, dados) VALUES ($1,$2)
+               ON CONFLICT (tenant_id) DO UPDATE SET dados = EXCLUDED.dados, atualizado_em = now()`,
+        [perfil.tenantId, JSON.stringify(perfil)]);
+    },
+    async carregarTenant(tenantId) {
+      const r = await q('SELECT dados FROM foodflow_tenants WHERE tenant_id = $1', [tenantId]);
+      return r.rows[0] ? r.rows[0].dados : null;
     },
     async fechar() { if (pool && pool.end) await pool.end(); },
   };

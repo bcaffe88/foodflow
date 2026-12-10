@@ -80,3 +80,24 @@ pague na página de checkout com cartão de teste, e confira
 - Catálogo ainda é o de exemplo; trocar pelo cardápio real do restaurante.
 - Sem LLM nem envio WhatsApp neste pacote: a IA/n8n chama as ferramentas via API.
 - Nunca use chave Stripe real antes de validar tudo com chave de teste.
+
+## Vendas: pagamentos, onboarding, prompt e créditos
+
+- **Assinatura FoodFlow** = Stripe da plataforma (`STRIPE_SECRET_KEY`/`STRIPE_WEBHOOK_SECRET`
+  do ambiente + `STRIPE_PRICE_ID_ASSINATURA`); rota `POST /api/assinatura/checkout`.
+- **Pedidos** = Stripe de **cada restaurante**: a chave do tenant fica cifrada
+  (AES-256-GCM, chave da plataforma em `TENANT_KEYS_ENCRYPTION_KEY` — obrigatória
+  em produção para salvar chaves de clientes) e nunca é exibida/logada.
+  Sem chave do restaurante, o pedido segue sem pagamento online, com aviso claro.
+- **Onboarding**: `GET /configuracoes/<tenant>` — página pt-BR com passo a passo
+  para obter a chave em dashboard.stripe.com/apikeys e, opcional, a chave OpenAI
+  em platform.openai.com/api-keys. Salvar exige `x-api-key` (`API_KEY`).
+- **Prompt por restaurante**: perfil (nome, horário, tom, regras, cardápio) gera
+  o system prompt (`GET /api/tenant/<tenant>/prompt`); eventos n8n levam
+  `tenant_id`, `restaurante` e, em `mensagem_recebida`, o `system_prompt`.
+  O n8n não usa API do cliente.
+- **Créditos**: saldo por restaurante (inicial `FOODFLOW_CREDITOS_INICIAIS`, padrão 50),
+  débito de 1 por mensagem WhatsApp, bloqueio amigável ao zerar, recarga manual em
+  `POST /api/tenant/<tenant>/creditos/recarregar` (admin, `x-api-key`).
+  Com chave OpenAI própria, não debita créditos.
+- Rotas sensíveis em produção sem `API_KEY` ficam fechadas (401).
