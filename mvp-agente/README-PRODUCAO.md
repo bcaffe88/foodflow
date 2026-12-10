@@ -13,12 +13,24 @@ de variáveis de ambiente. Sem as variáveis, Stripe e n8n rodam em modo mock
 | `POST /webhooks/whatsapp` | mensagens Meta, idempotência por message id |
 | `POST /webhooks/stripe` | confirma pagamento → pedido `aceito` |
 | `POST /api/pedido/<ferramenta>` | ferramentas do agente (abaixo) |
-| `GET /api/status/:id` | status do pedido |
+| `GET /api/status/:id` | status do pedido (ID `PED-<uuid>`, não enumerável) |
+| `POST /api/restaurantes` | cadastro de restaurante (plataforma, `x-api-key`); devolve token do tenant **uma vez** |
+| `GET /configuracoes/<tenant>` | página do restaurante (só tenant cadastrado; sem expor créditos) |
+| `POST /api/tenant/<tenant>/configuracoes` | salvar chaves/perfil (token do restaurante `x-tenant-token` ou plataforma) |
+| `GET/POST /api/tenant/<tenant>/catalogo` | cardápio próprio do tenant (persistido) |
+| `POST /api/tenant/<tenant>/catalogo/itens` | adicionar/atualizar um item do cardápio |
+| `DELETE /api/tenant/<tenant>/catalogo/itens/<itemId>` | remover item |
+| `POST /api/tenant/<tenant>/token/rotacionar` | novo token do restaurante (o antigo morre) |
 
 Ferramentas: `listar-categoria`, `buscar-item`, `adicionar`, `remover`,
 `resumo`, `calcular-entrega`, `fechar`, `gerar-pix`, `gerar-pagamento`
 (sessão Stripe Pix/cartão), `avancar-status`, `chamar-humano`.
-Se `API_KEY` estiver definida, `/api/pedido/*` exige header `x-api-key`.
+Se `API_KEY` estiver definida, `/api/pedido/*` exige header `x-api-key`
+(plataforma) ou `x-tenant-token` do restaurante do pedido. Passe `tenantId`
+no corpo para operar no cardápio/pedido daquele restaurante; sem `tenantId`,
+vale o tenant de exemplo (compatibilidade). O webhook WhatsApp resolve o
+tenant por `?tenant_id=`, pelo `phone_number_id` da Meta cadastrado no
+perfil (`whatsappPhoneNumberId`), ou cai no exemplo.
 
 Eventos enviados ao n8n: `pedido_criado`, `pagamento_confirmado`,
 `status_mudou`, `handoff_humano` (retry simples; falha não bloqueia o pedido).
@@ -70,14 +82,17 @@ curl localhost:3000/health
 Teste de ponta a ponta com Stripe em modo teste: feche um pedido via
 `/api/pedido/fechar` (confirmado=true), peça `/api/pedido/gerar-pagamento`,
 pague na página de checkout com cartão de teste, e confira
-`GET /api/status/PED-0001` → `aceito` e o evento no n8n.
+`GET /api/status/PED-<uuid>` → `aceito` e o evento no n8n.
 
 ## Limites honestos deste pacote
 
 - Persistência Postgres multi-tenant pronta (tabelas `foodflow_*`, chaveadas por
   `tenant_id`), mas só ativa com `DATABASE_URL` configurada no serviço; sem ela
   o estado segue em memória e restart apaga carrinhos/pedidos.
-- Catálogo ainda é o de exemplo; trocar pelo cardápio real do restaurante.
+- Cardápio é por tenant: cadastre em `POST /api/tenant/<tenant>/catalogo`
+  (itens com `precoCentavos` ou `preco` em reais, `taxasEntrega` por bairro);
+  fica persistido no perfil do tenant. Sem cardápio cadastrado, o pedido
+  daquele tenant é recusado (`catalogo_nao_cadastrado`) — nunca cai no exemplo.
 - Sem LLM nem envio WhatsApp neste pacote: a IA/n8n chama as ferramentas via API.
 - Nunca use chave Stripe real antes de validar tudo com chave de teste.
 
@@ -89,9 +104,12 @@ pague na página de checkout com cartão de teste, e confira
   (AES-256-GCM, chave da plataforma em `TENANT_KEYS_ENCRYPTION_KEY` — obrigatória
   em produção para salvar chaves de clientes) e nunca é exibida/logada.
   Sem chave do restaurante, o pedido segue sem pagamento online, com aviso claro.
-- **Onboarding**: `GET /configuracoes/<tenant>` — página pt-BR com passo a passo
-  para obter a chave em dashboard.stripe.com/apikeys e, opcional, a chave OpenAI
-  em platform.openai.com/api-keys. Salvar exige `x-api-key` (`API_KEY`).
+- **Onboarding**: `POST /api/restaurantes` (plataforma) cadastra e devolve o
+  token do restaurante uma única vez (guardamos só o hash). Com ele
+  (`x-tenant-token`), o restaurante salva as próprias chaves e o cardápio em
+  `GET /configuracoes/<tenant>` — página pt-BR com passo a passo para obter a
+  chave em dashboard.stripe.com/apikeys e, opcional, a chave OpenAI em
+  platform.openai.com/api-keys. A página não cria tenant nem mostra créditos.
 - **Prompt por restaurante**: perfil (nome, horário, tom, regras, cardápio) gera
   o system prompt (`GET /api/tenant/<tenant>/prompt`); eventos n8n levam
   `tenant_id`, `restaurante` e, em `mensagem_recebida`, o `system_prompt`.

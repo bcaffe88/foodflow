@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('node:crypto');
 const { criarPixMock } = require('./pix');
 
 // Máquina de estados do pedido e transições permitidas.
@@ -15,14 +16,14 @@ const TRANSICOES = {
 const normalizar = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const brl = (centavos) => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new Date(), limiteMensagensPorMinuto = 5, persistencia = null } = {}) {
-  if (!catalogo) throw new Error('catalogo é obrigatório');
+function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), agora = () => new Date(), limiteMensagensPorMinuto = 5, persistencia = null } = {}) {
+  if (!catalogoInicial) throw new Error('catalogo é obrigatório');
+  let catalogo = catalogoInicial; // trocável via atualizarCatalogo (cardápio do tenant)
   const carrinhos = new Map(); // `${tenantId}:${telefone}` -> { itens: [...] }
   const pedidos = new Map();   // pedidoId -> pedido
   const mensagensVistas = new Set(); // idempotência de webhook
   const janelasFlood = new Map();    // conversa -> [timestamps ms]
   const handoffs = [];
-  let seqPedido = 0;
   // Write-through: estado em memória é a leitura rápida; cada mutação entra
   // numa fila serializada para a persistência (Postgres ou memória).
   let filaPersistencia = Promise.resolve();
@@ -45,11 +46,7 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
     }
     for (const pedido of await persistencia.carregarPedidos(tenantId())) {
       pedidos.set(pedido.id, pedido);
-      const n = Number(String(pedido.id).replace('PED-', ''));
-      if (Number.isInteger(n) && n > seqPedido) seqPedido = n;
     }
-    const contador = await persistencia.carregarContador(tenantId());
-    if (contador > seqPedido) seqPedido = contador;
     for (const id of await persistencia.carregarMensagensVistas(tenantId())) mensagensVistas.add(id);
     for (const h of await persistencia.carregarHandoffs(tenantId())) handoffs.push(h);
     return { modo: persistencia.modo, pedidos: pedidos.size, carrinhos: carrinhos.size };
@@ -66,8 +63,10 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
   const dentroDoHorario = (data = agora()) => {
     // Horário do restaurante é local (America/Sao_Paulo), não o do servidor (UTC na Railway).
     const h = Number(new Intl.DateTimeFormat('pt-BR', { hour: 'numeric', hourCycle: 'h23', timeZone: catalogo.fusoHorario || 'America/Sao_Paulo' }).format(data)) % 24;
+    if (!catalogo.horario) return true;
     const { abre, fecha } = catalogo.horario;
-    return abre <= fecha ? (h >= abre && h < fecha) : (h >= abre || h < fecha);
+    if (abre === fecha) return true; // abre == fecha = aberto 24h
+    return abre < fecha ? (h >= abre && h < fecha) : (h >= abre || h < fecha);
   };
 
   // Preço de uma linha SEMPRE recalculado do catálogo (nunca de texto livre).
@@ -83,6 +82,9 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
   function linhasDetalhadas(telefone) {
     return carrinhoDe(telefone).itens.map((linha, indice) => {
       const item = itemPorId(linha.itemId);
+      if (!item) return { indice, itemId: linha.itemId, nome: linha.itemId, tamanho: '',
+        adicionais: [], quantidade: linha.quantidade, unitarioCentavos: 0, totalCentavos: 0,
+        indisponivel: true }; // item saiu do cardápio depois de entrar no carrinho
       const tamanho = item.tamanhos.find((t) => t.id === linha.tamanhoId);
       const { unitarioCentavos, totalCentavos } = precoLinha(linha);
       return {
@@ -167,9 +169,9 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
     const resumo = resumo_pedido(telefone, bairro);
     // Confirmação explícita é obrigatória: sem ela, devolve só o resumo.
     if (confirmado !== true) return { ok: false, erro: 'confirmacao_necessaria', resumo };
-    seqPedido += 1;
     const pedido = {
-      id: `PED-${String(seqPedido).padStart(4, '0')}`,
+      // UUID: ID de status não enumerável (nada de PED-0001, PED-0002...).
+      id: `PED-${crypto.randomUUID()}`,
       tenantId: catalogo.tenantId, telefone, linhas,
       subtotalCentavos: resumo.subtotalCentavos,
       taxaEntregaCentavos: entrega.taxaCentavos,
@@ -179,7 +181,6 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
       criadoEm: agora().toISOString(),
     };
     pedidos.set(pedido.id, pedido);
-    persistir(() => persistencia.salvarContador(tenantId(), seqPedido));
     transicionar(pedido, 'aguardando_pagamento'); // cliente já confirmou explicitamente
     carrinhos.delete(chave(telefone));
     persistirCarrinho(telefone);
@@ -265,6 +266,8 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
     resumo_pedido, calcular_entrega, fechar_pedido, gerar_pix,
     confirmar_pagamento, avancar_status, consultar_status, chamar_humano,
     registrar_mensagem, dentroDoHorario, processar_webhook_meta, preparar, flushPersistencia,
+    atualizarCatalogo(novo) { if (novo) catalogo = novo; },
+    get catalogoAtual() { return catalogo; },
     get persistenciaModo() { return persistenciaIndisponivel ? 'memoria-fallback' : (persistencia ? persistencia.modo : 'memoria'); },
     marcarPersistenciaIndisponivel() { persistenciaIndisponivel = true; },
     _estado: { carrinhos, pedidos, handoffs },

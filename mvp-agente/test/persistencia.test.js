@@ -47,9 +47,10 @@ test('agente persiste e sobrevive a restart (mesma persistência)', async () => 
   assert.equal(a2.resumo_pedido(TEL).linhas.length, 1); // carrinho restaurado
   const dup = a2.processar_webhook_meta({ entry: [{ changes: [{ value: { messages: [{ id: 'w9', from: TEL, type: 'text' }] } }] }] });
   assert.equal(dup.duplicadas, 1); // idempotência sobrevive ao restart
-  // Sequência não repete ID após restart.
+  // ID do pedido é UUID não enumerável e não repete após restart.
   const segundo = a2.fechar_pedido(TEL, { bairro: 'centro', endereco: 'Rua A, 1', confirmado: true });
-  assert.equal(segundo.pedido.id, 'PED-0002');
+  assert.match(segundo.pedido.id, /^PED-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.notEqual(segundo.pedido.id, fechado.pedido.id);
   await a2.flushPersistencia();
 });
 

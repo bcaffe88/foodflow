@@ -13,8 +13,7 @@ input,textarea{width:100%;padding:10px;border:1px solid #bbb;border-radius:8px;b
 button{background:#e8590c;color:#fff;border:0;padding:12px 20px;border-radius:8px;font-size:16px;cursor:pointer;margin-top:16px}
 .ok{color:#137333}.passo{background:#f6f6f6;border-radius:8px;padding:12px 16px}</style></head><body>
 <h1>⚙️ Configurações do ${esc(cfg.nome)}</h1>
-<p>Créditos de atendimento: <strong>${cfg.creditos}</strong> (1 por mensagem respondida).
-${cfg.openaiConfigurada ? 'Você usa sua própria chave OpenAI: não consome créditos.' : 'Sem chave OpenAI própria, o atendimento consome créditos FoodFlow.'}</p>
+<p>${cfg.openaiConfigurada ? 'Você usa sua própria chave OpenAI: não consome créditos FoodFlow.' : 'Sem chave OpenAI própria, o atendimento consome créditos FoodFlow (saldo só aparece para você, autenticado).'}</p>
 
 <h2>1) Receber pagamentos dos pedidos (sua Stripe)</h2>
 <div class="passo"><ol>
@@ -41,8 +40,15 @@ ${cfg.openaiConfigurada ? 'Você usa sua própria chave OpenAI: não consome cr�
 <label>Tom de voz</label><input id="tom" value="${esc(cfg.tom)}">
 <label>Regras especiais (ex.: não fazemos entrega após 22h)</label>
 <textarea id="regras" rows="3">${esc(cfg.regras)}</textarea>
-<label>Chave de acesso FoodFlow (fornecida pela equipe)</label>
-<input id="apikey" type="password" autocomplete="off">
+<h2>4) Cardápio</h2>
+<p>Itens cadastrados: <strong>${cfg.catalogoItens ?? 0}</strong>. Adicione um item (nome e preço em reais):</p>
+<label>Nome do item</label><input id="item-nome" placeholder="Ex.: Pizza Mussarela Grande">
+<label>Preço (R$)</label><input id="item-preco" inputmode="decimal" placeholder="Ex.: 49,90">
+<label>Categoria</label><input id="item-categoria" placeholder="Ex.: pizzas">
+<button onclick="adicionarItem()">Adicionar item ao cardápio</button>
+<h2>5) Salvar</h2>
+<label>Seu token FoodFlow (recebido no cadastro)</label>
+<input id="apikey" type="password" autocomplete="off" placeholder="ff_...">
 <button onclick="salvar()">Salvar configurações</button>
 <p id="msg"></p>
 <script>
@@ -52,10 +58,20 @@ async function salvar(){
   const s=document.getElementById('stripe').value.trim(); if(s) corpo.stripeSecretKey=s;
   const o=document.getElementById('openai').value.trim(); if(o) corpo.openaiApiKey=o;
   const r=await fetch('/api/tenant/${esc(cfg.tenantId)}/configuracoes',{method:'POST',
-    headers:{'Content-Type':'application/json','x-api-key':document.getElementById('apikey').value},
+    headers:{'Content-Type':'application/json','x-tenant-token':document.getElementById('apikey').value},
     body:JSON.stringify(corpo)});
   const d=await r.json().catch(()=>({}));
   document.getElementById('msg').textContent=r.ok?'✅ Salvo! Recarregue a página para conferir.':'❌ '+(d.aviso||d.erro||'erro ao salvar');
+}
+async function adicionarItem(){
+  const preco=parseFloat(document.getElementById('item-preco').value.replace(',','.'));
+  const corpo={nome:document.getElementById('item-nome').value,preco,
+    categoria:document.getElementById('item-categoria').value||'geral'};
+  const r=await fetch('/api/tenant/${esc(cfg.tenantId)}/catalogo/itens',{method:'POST',
+    headers:{'Content-Type':'application/json','x-tenant-token':document.getElementById('apikey').value},
+    body:JSON.stringify(corpo)});
+  const d=await r.json().catch(()=>({}));
+  document.getElementById('msg').textContent=r.ok?'✅ Item adicionado ao cardápio!':'❌ '+(d.aviso||d.erro||'erro ao adicionar item (confira o token)');
 }
 </script></body></html>`;
 }

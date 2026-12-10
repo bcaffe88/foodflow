@@ -50,6 +50,11 @@ function criarPersistenciaMemoria() {
     async carregarContador(tenantId) { return contadores.get(tenantId) || 0; },
     async salvarTenant(perfil) { tenants.set(perfil.tenantId, clone(perfil)); },
     async carregarTenant(tenantId) { const t = tenants.get(tenantId); return t ? clone(t) : null; },
+    async listarTenants() { return [...tenants.values()].map(clone); },
+    async carregarPedidoPorId(pedidoId) {
+      const p = [...pedidos.values()].find((x) => x.id === pedidoId);
+      return p ? clone(p) : null;
+    },
     async fechar() {},
     _dados: { carrinhos, pedidos, mensagens, handoffs, contadores, tenants },
   };
@@ -166,6 +171,14 @@ function criarPersistenciaPostgres({ connectionString, poolImpl } = {}) {
     },
     async carregarTenant(tenantId) {
       const r = await q('SELECT dados FROM foodflow_tenants WHERE tenant_id = $1', [tenantId]);
+      return r.rows[0] ? r.rows[0].dados : null;
+    },
+    async listarTenants() {
+      const r = await q('SELECT dados FROM foodflow_tenants');
+      return r.rows.map((row) => row.dados);
+    },
+    async carregarPedidoPorId(pedidoId) {
+      const r = await q('SELECT dados FROM foodflow_pedidos WHERE id = $1 LIMIT 1', [pedidoId]);
       return r.rows[0] ? r.rows[0].dados : null;
     },
     async fechar() { if (pool && pool.end) await pool.end(); },
