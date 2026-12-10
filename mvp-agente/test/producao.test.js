@@ -10,7 +10,7 @@ const { criarServidor } = require('../src/server');
 
 const TEL = '5587999990000';
 function agenteAberto() { // 19h: dentro do horário 18-23
-  return criarAgente({ catalogo: catalogoExemplo, agora: () => new Date(2026, 11, 9, 19, 0) });
+  return criarAgente({ catalogo: catalogoExemplo, agora: () => new Date(Date.UTC(2026, 11, 9, 22, 0)) });
 }
 async function subir(opts = {}) {
   const agente = opts.agente || agenteAberto();

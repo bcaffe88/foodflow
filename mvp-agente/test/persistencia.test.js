@@ -7,7 +7,7 @@ const { criarPersistencia, criarPersistenciaMemoria, criarPersistenciaPostgres }
 const { criarServidor } = require('../src/server');
 
 const TEL = '5587999990000';
-const agora19h = () => new Date(2026, 11, 9, 19, 0);
+const agora19h = () => new Date(Date.UTC(2026, 11, 9, 22, 0));
 
 test('sem DATABASE_URL cai para memória; com URL escolhe postgres', () => {
   assert.equal(criarPersistencia({ databaseUrl: '' }).modo, 'memoria');

@@ -10,7 +10,7 @@ const { criarN8n } = require('../src/n8n');
 
 const TEL = '5587999990000';
 async function subir(opts = {}) {
-  const agente = criarAgente({ catalogo: catalogoExemplo, agora: () => new Date(2026, 11, 9, 19, 0) });
+  const agente = criarAgente({ catalogo: catalogoExemplo, agora: () => new Date(Date.UTC(2026, 11, 9, 22, 0)) });
   const { server, tenants } = criarServidor({ agente, env: opts.env || {}, fetchImpl: opts.fetchImpl,
     persistencia: criarPersistenciaMemoria(), n8n: opts.n8n });
   await new Promise((r) => server.listen(0, r));

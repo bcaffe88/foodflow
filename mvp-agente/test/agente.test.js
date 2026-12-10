@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { criarAgente } = require('../src/agente');
 const { catalogoExemplo } = require('../src/catalogo');
 
-const as19h = () => new Date(2026, 11, 8, 19, 0, 0);
+const as19h = () => new Date(Date.UTC(2026, 11, 8, 22, 0, 0));
 const novoAgente = (extra = {}) => criarAgente({ catalogo: catalogoExemplo, agora: as19h, ...extra });
 const TEL = '5587999990000';
 
@@ -89,7 +89,7 @@ test('anti-flood bloqueia acima do limite por minuto', () => {
 });
 
 test('fora do horário não fecha pedido', () => {
-  const a = criarAgente({ catalogo: catalogoExemplo, agora: () => new Date(2026, 11, 8, 15, 0, 0) });
+  const a = criarAgente({ catalogo: catalogoExemplo, agora: () => new Date(Date.UTC(2026, 11, 8, 18, 0, 0)) });
   a.adicionar_ao_carrinho(TEL, { itemId: 'brownie' });
   assert.equal(a.fechar_pedido(TEL, { bairro: 'Centro', endereco: 'Rua A, 123', confirmado: true }).erro, 'fora_do_horario');
 });

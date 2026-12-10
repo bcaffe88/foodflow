@@ -64,7 +64,8 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
     return carrinhos.get(chave(telefone));
   };
   const dentroDoHorario = (data = agora()) => {
-    const h = data.getHours();
+    // Horário do restaurante é local (America/Sao_Paulo), não o do servidor (UTC na Railway).
+    const h = Number(new Intl.DateTimeFormat('pt-BR', { hour: 'numeric', hourCycle: 'h23', timeZone: catalogo.fusoHorario || 'America/Sao_Paulo' }).format(data)) % 24;
     const { abre, fecha } = catalogo.horario;
     return abre <= fecha ? (h >= abre && h < fecha) : (h >= abre || h < fecha);
   };
