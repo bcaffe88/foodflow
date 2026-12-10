@@ -34,6 +34,10 @@ Nomes em `.env.example`. Valores reais só no Railway, nunca no Git:
 - `N8N_WEBHOOK_URL` — URL do webhook do workflow n8n na Railway
 - `WHATSAPP_VERIFY_TOKEN` — token que você inventa e repete na Meta
 - `API_KEY` — opcional, protege `/api/pedido/*`
+- `DATABASE_URL` — Postgres (referencie o serviço Postgres do projeto Foodflow:
+  `${{Postgres.DATABASE_URL}}`). Com ela, carrinhos/pedidos/mensagens/handoffs
+  persistem nas tabelas `foodflow_*` por `tenant_id`; sem ela, memória.
+  O `/health` mostra `persistencia: "postgres" | "memoria"`.
 - `PORT` — a Railway injeta sozinha
 
 ## Passo a passo do deploy
@@ -70,8 +74,9 @@ pague na página de checkout com cartão de teste, e confira
 
 ## Limites honestos deste pacote
 
-- Estado em memória: reiniciar o serviço apaga carrinhos/pedidos. Persistência
-  (banco multi-tenant do núcleo foodflow) é o próximo passo antes de cliente real.
+- Persistência Postgres multi-tenant pronta (tabelas `foodflow_*`, chaveadas por
+  `tenant_id`), mas só ativa com `DATABASE_URL` configurada no serviço; sem ela
+  o estado segue em memória e restart apaga carrinhos/pedidos.
 - Catálogo ainda é o de exemplo; trocar pelo cardápio real do restaurante.
 - Sem LLM nem envio WhatsApp neste pacote: a IA/n8n chama as ferramentas via API.
 - Nunca use chave Stripe real antes de validar tudo com chave de teste.

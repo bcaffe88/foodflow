@@ -1,5 +1,5 @@
 {
-  "description": "FoodFlow MVP agente: servidor HTTP, Stripe e n8n (sem dependencias externas)",
+  "description": "FoodFlow MVP agente: servidor HTTP, Stripe, n8n e persistencia Postgres multi-tenant (fallback memoria)",
   "engines": {
     "node": ">=18"
   },
@@ -11,5 +11,8 @@
     "demo": "node demo.js"
   },
   "type": "commonjs",
-  "version": "0.2.0"
+  "version": "0.3.0",
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
 }

@@ -15,7 +15,7 @@ const TRANSICOES = {
 const normalizar = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const brl = (centavos) => (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new Date(), limiteMensagensPorMinuto = 5 } = {}) {
+function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new Date(), limiteMensagensPorMinuto = 5, persistencia = null } = {}) {
   if (!catalogo) throw new Error('catalogo é obrigatório');
   const carrinhos = new Map(); // `${tenantId}:${telefone}` -> { itens: [...] }
   const pedidos = new Map();   // pedidoId -> pedido
@@ -23,6 +23,39 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
   const janelasFlood = new Map();    // conversa -> [timestamps ms]
   const handoffs = [];
   let seqPedido = 0;
+  // Write-through: estado em memória é a leitura rápida; cada mutação entra
+  // numa fila serializada para a persistência (Postgres ou memória).
+  let filaPersistencia = Promise.resolve();
+  const persistir = (fn) => {
+    if (!persistencia) return;
+    filaPersistencia = filaPersistencia.then(fn).catch((e) => console.error('persistencia:', e.message));
+  };
+  const tenantId = () => catalogo.tenantId;
+  const persistirCarrinho = (telefone) => persistir(() => {
+    const c = carrinhos.get(chave(telefone));
+    return c ? persistencia.salvarCarrinho(tenantId(), telefone, structuredClone(c))
+             : persistencia.apagarCarrinho(tenantId(), telefone);
+  });
+  const persistirPedido = (pedido) => persistir(() => persistencia.salvarPedido(structuredClone(pedido)));
+  async function preparar() { // carrega estado do tenant (restart não apaga nada)
+    if (!persistencia) return { modo: 'sem-persistencia' };
+    await persistencia.init();
+    for (const { telefone, carrinho } of await persistencia.carregarCarrinhos(tenantId())) {
+      carrinhos.set(chave(telefone), carrinho);
+    }
+    for (const pedido of await persistencia.carregarPedidos(tenantId())) {
+      pedidos.set(pedido.id, pedido);
+      const n = Number(String(pedido.id).replace('PED-', ''));
+      if (Number.isInteger(n) && n > seqPedido) seqPedido = n;
+    }
+    const contador = await persistencia.carregarContador(tenantId());
+    if (contador > seqPedido) seqPedido = contador;
+    for (const id of await persistencia.carregarMensagensVistas(tenantId())) mensagensVistas.add(id);
+    for (const h of await persistencia.carregarHandoffs(tenantId())) handoffs.push(h);
+    return { modo: persistencia.modo, pedidos: pedidos.size, carrinhos: carrinhos.size };
+  }
+  const flushPersistencia = () => filaPersistencia;
+  let persistenciaIndisponivel = false;
 
   const chave = (telefone) => `${catalogo.tenantId}:${telefone}`;
   const itemPorId = (id) => catalogo.itens.find((i) => i.id === id);
@@ -93,12 +126,14 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
       && JSON.stringify([...l.adicionais].sort()) === JSON.stringify([...adicionais].sort()));
     if (existente) existente.quantidade += quantidade;
     else carrinho.itens.push({ itemId, tamanhoId: tamanho.id, adicionais: [...adicionais], quantidade });
+    persistirCarrinho(telefone);
     return { ok: true, resumo: resumo_pedido(telefone) };
   }
   function remover_item(telefone, indice) {
     const carrinho = carrinhoDe(telefone);
     if (!carrinho.itens[indice]) return { ok: false, erro: 'indice_invalido' };
     const [removido] = carrinho.itens.splice(indice, 1);
+    persistirCarrinho(telefone);
     return { ok: true, removido: removido.itemId, resumo: resumo_pedido(telefone) };
   }
   function calcular_entrega(bairro) {
@@ -143,8 +178,10 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
       criadoEm: agora().toISOString(),
     };
     pedidos.set(pedido.id, pedido);
+    persistir(() => persistencia.salvarContador(tenantId(), seqPedido));
     transicionar(pedido, 'aguardando_pagamento'); // cliente já confirmou explicitamente
     carrinhos.delete(chave(telefone));
+    persistirCarrinho(telefone);
     return { ok: true, pedido: structuredClone(pedido) };
   }
   function transicionar(pedido, novoStatus) {
@@ -154,6 +191,7 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
     }
     pedido.status = novoStatus;
     pedido.historico.push({ status: novoStatus, em: agora().toISOString() });
+    persistirPedido(pedido);
     return { ok: true, pedido: structuredClone(pedido) };
   }
   function avancar_status(pedidoId, novoStatus) {
@@ -170,6 +208,7 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
       descricao: `Pedido ${pedidoId} - ${catalogo.nome}`,
     });
     pedido.pix = cobranca;
+    persistirPedido(pedido);
     return { ok: true, pix: cobranca, total: brl(pedido.totalCentavos) };
   }
   // Chamado pelo webhook do provedor Pix (aqui, manualmente/mock nos testes).
@@ -186,6 +225,7 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
   function chamar_humano(telefone, motivo = 'cliente_pediu') {
     const registro = { tenantId: catalogo.tenantId, telefone, motivo, em: agora().toISOString() };
     handoffs.push(registro);
+    persistir(() => persistencia.registrarHandoff(structuredClone(registro)));
     return { ok: true, handoff: registro, mensagem: 'Um atendente humano vai continuar esta conversa.' };
   }
 
@@ -208,6 +248,7 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
         for (const msg of change.value?.messages || []) {
           if (mensagensVistas.has(msg.id)) { duplicadas += 1; continue; }
           mensagensVistas.add(msg.id);
+          persistir(() => persistencia.registrarMensagemVista(tenantId(), msg.id));
           novas.push({
             id: msg.id, telefone: msg.from, tipo: msg.type,
             texto: msg.text?.body || null, timestamp: msg.timestamp || null,
@@ -222,7 +263,9 @@ function criarAgente({ catalogo, pixProvider = criarPixMock(), agora = () => new
     listar_categoria, buscar_item, adicionar_ao_carrinho, remover_item,
     resumo_pedido, calcular_entrega, fechar_pedido, gerar_pix,
     confirmar_pagamento, avancar_status, consultar_status, chamar_humano,
-    registrar_mensagem, dentroDoHorario, processar_webhook_meta,
+    registrar_mensagem, dentroDoHorario, processar_webhook_meta, preparar, flushPersistencia,
+    get persistenciaModo() { return persistenciaIndisponivel ? 'memoria-fallback' : (persistencia ? persistencia.modo : 'memoria'); },
+    marcarPersistenciaIndisponivel() { persistenciaIndisponivel = true; },
     _estado: { carrinhos, pedidos, handoffs },
   };
 }

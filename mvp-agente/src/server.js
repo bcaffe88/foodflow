@@ -4,10 +4,13 @@ const { criarAgente } = require('./agente');
 const { catalogoExemplo } = require('./catalogo');
 const { criarStripe } = require('./stripe');
 const { criarN8n } = require('./n8n');
+const { criarPersistencia } = require('./persistencia');
 
 function criarServidor({ agente, stripe = criarStripe(), n8n = criarN8n(),
-  env = process.env } = {}) {
-  const ag = agente || criarAgente({ catalogo: catalogoExemplo });
+  env = process.env, persistencia } = {}) {
+  // DATABASE_URL presente -> Postgres multi-tenant; sem ela -> memória.
+  const pers = persistencia || (agente ? null : criarPersistencia({ databaseUrl: env.DATABASE_URL }));
+  const ag = agente || criarAgente({ catalogo: catalogoExemplo, persistencia: pers });
   const producao = env.NODE_ENV === 'production';
 
   const responder = (res, status, obj) => {
@@ -54,7 +57,7 @@ function criarServidor({ agente, stripe = criarStripe(), n8n = criarN8n(),
 
       if (req.method === 'GET' && caminho === '/health') {
         return responder(res, 200, { ok: true, servico: 'foodflow-mvp-agente',
-          stripe: stripe.modo, n8n: n8n.modo, ambiente: producao ? 'production' : 'development' });
+          stripe: stripe.modo, n8n: n8n.modo, persistencia: ag.persistenciaModo || 'memoria', ambiente: producao ? 'production' : 'development' });
       }
       // Verificação do webhook WhatsApp (Meta)
       if (req.method === 'GET' && caminho === '/webhooks/whatsapp') {
@@ -108,12 +111,17 @@ function criarServidor({ agente, stripe = criarStripe(), n8n = criarN8n(),
       return responder(res, 400, { ok: false, erro: 'requisicao_invalida', detalhe: e.message });
     }
   });
-  return { server, agente: ag };
+  return { server, agente: ag, persistencia: pers };
 }
 
 if (require.main === module) {
   const porta = Number(process.env.PORT || 3000);
-  const { server } = criarServidor();
-  server.listen(porta, () => console.log(`foodflow-mvp-agente ouvindo na porta ${porta}`));
+  const { server, agente } = criarServidor();
+  // Carrega estado persistido antes de aceitar tráfego; se o banco falhar,
+  // sobe mesmo assim em memória (health mostra o modo) em vez de cair.
+  agente.preparar()
+    .then((r) => console.log(`persistencia: ${JSON.stringify(r)}`))
+    .catch((e) => { agente.marcarPersistenciaIndisponivel(); console.error('persistencia indisponivel, seguindo em memoria:', e.message); })
+    .finally(() => server.listen(porta, () => console.log(`foodflow-mvp-agente ouvindo na porta ${porta}`)));
 }
 module.exports = { criarServidor };
