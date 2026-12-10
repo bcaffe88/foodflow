@@ -1,56 +1,80 @@
 'use strict';
-// Página intuitiva de configurações do restaurante (pt-BR).
-// Nunca exibe chaves salvas: só indica se estão configuradas (dica mascarada).
+// Página de configurações do restaurante (pt-BR).
+// Nunca exibe chaves salvas nem credenciais: só indica se estão configuradas.
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function paginaConfiguracoes(cfg) {
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
 <title>Configurações — ${esc(cfg.nome)} | FoodFlow</title>
-<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:24px auto;padding:0 16px;line-height:1.5;color:#1a1a1a}
-h1{font-size:22px}h2{font-size:17px;margin-top:28px}label{display:block;margin:12px 0 4px;font-weight:600}
-input,textarea{width:100%;padding:10px;border:1px solid #bbb;border-radius:8px;box-sizing:border-box}
-button{background:#e8590c;color:#fff;border:0;padding:12px 20px;border-radius:8px;font-size:16px;cursor:pointer;margin-top:16px}
-.ok{color:#137333}.passo{background:#f6f6f6;border-radius:8px;padding:12px 16px}</style></head><body>
-<h1>⚙️ Configurações do ${esc(cfg.nome)}</h1>
-<p>${cfg.openaiConfigurada ? 'Você usa sua própria chave OpenAI: não consome créditos FoodFlow.' : 'Sem chave OpenAI própria, o atendimento consome créditos FoodFlow (saldo só aparece para você, autenticado).'}</p>
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;max-width:760px;margin:0 auto;padding:32px 20px 56px;line-height:1.55;color:#17202a;background:#f7f8fa}
+header{margin-bottom:8px}.marca{font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#c2410c}
+h1{font-size:26px;margin:6px 0 4px}h2{font-size:17px;margin:0 0 10px}
+.sub{color:#52606d;margin:0 0 24px}
+section{background:#fff;border:1px solid #e3e8ee;border-radius:14px;padding:20px 22px;margin:16px 0}
+label{display:block;margin:14px 0 5px;font-weight:600;font-size:14px}
+input,textarea{width:100%;padding:11px 12px;border:1px solid #c3ccd6;border-radius:9px;font:inherit;background:#fff}
+input:focus,textarea:focus{outline:2px solid #f97316;outline-offset:1px;border-color:transparent}
+button{background:#ea580c;color:#fff;border:0;padding:12px 22px;border-radius:9px;font:inherit;font-weight:600;cursor:pointer;margin-top:18px}
+button:hover{background:#c2410c}
+ol{margin:8px 0;padding-left:20px}.estado{margin:12px 0 0;color:#52606d}
+.ok{color:#137333;font-weight:600}.aviso{color:#9a3412;font-weight:600}
+a{color:#c2410c}#msg{font-weight:600;min-height:1.4em}
+footer{color:#7a8794;font-size:13px;margin-top:24px;text-align:center}
+</style></head><body>
+<header><div class="marca">FoodFlow</div>
+<h1>Configurações do ${esc(cfg.nome)}</h1>
+<p class="sub">Pagamentos, atendimento e cardápio do seu restaurante em um só lugar. Suas chaves são armazenadas de forma cifrada e nunca são exibidas nesta página.</p></header>
 
-<h2>1) Receber pagamentos dos pedidos (sua Stripe)</h2>
-<div class="passo"><ol>
-<li>Abra <a href="https://dashboard.stripe.com/apikeys" target="_blank" rel="noopener">dashboard.stripe.com/apikeys</a> e faça login (ou crie sua conta Stripe grátis).</li>
-<li>Em <strong>Chaves de API</strong>, copie a <strong>Chave secreta</strong> (começa com <code>sk_live_</code>; para testar, <code>sk_test_</code>).</li>
-<li>Cole no campo abaixo e salve. O dinheiro dos pedidos cai direto na <strong>sua</strong> conta Stripe.</li>
+<section>
+<h2>1. Receber pagamentos dos pedidos</h2>
+<ol>
+<li>Acesse <a href="https://dashboard.stripe.com/apikeys" target="_blank" rel="noopener">dashboard.stripe.com/apikeys</a> e entre na sua conta Stripe (ou crie uma gratuitamente).</li>
+<li>Em <strong>Chaves de API</strong>, copie a sua <strong>chave secreta</strong>.</li>
+<li>Cole no campo abaixo e salve. O valor dos pedidos é depositado diretamente na sua conta Stripe.</li>
 </ol>
-<p>Estado atual: ${cfg.stripeConfigurada ? `<span class="ok">✅ configurada (${esc(cfg.stripeDica)})</span>` : '⚠️ ainda não configurada — pedidos seguem sem pagamento online.'}</p></div>
-<label>Sua chave secreta da Stripe</label>
-<input id="stripe" type="password" placeholder="sk_live_..." autocomplete="off">
+<p class="estado">${cfg.stripeConfigurada ? `<span class="ok">Configurada</span> (${esc(cfg.stripeDica)})` : '<span class="aviso">Ainda não configurada</span> — sem ela, os pedidos seguem sem pagamento online.'}</p>
+<label for="stripe">Chave secreta da Stripe</label>
+<input id="stripe" type="password" placeholder="Cole a chave aqui" autocomplete="off" spellcheck="false">
+</section>
 
-<h2>2) Inteligência artificial (opcional: sua chave OpenAI)</h2>
-<div class="passo"><ol>
-<li>Abra <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a>.</li>
-<li>Clique em <strong>Create new secret key</strong> e copie a chave (começa com <code>sk-</code>).</li>
-<li>Cole abaixo: usando sua chave, você <strong>não consome créditos</strong> do FoodFlow.</li>
-</ol>
-<p>Estado atual: ${cfg.openaiConfigurada ? `<span class="ok">✅ configurada (${esc(cfg.openaiDica)})</span>` : 'usando créditos FoodFlow.'}</p></div>
-<label>Sua chave OpenAI (opcional)</label>
-<input id="openai" type="password" placeholder="sk-..." autocomplete="off">
+<section>
+<h2>2. Inteligência artificial</h2>
+<p>${cfg.openaiConfigurada ? 'Você usa a sua própria chave OpenAI e não consome créditos FoodFlow.' : 'Sem chave própria, o atendimento consome créditos FoodFlow.'} Para usar a sua chave, gere uma em <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a> e cole abaixo.</p>
+<p class="estado">${cfg.openaiConfigurada ? `<span class="ok">Configurada</span> (${esc(cfg.openaiDica)})` : 'Usando créditos FoodFlow.'}</p>
+<label for="openai">Chave OpenAI (opcional)</label>
+<input id="openai" type="password" placeholder="Cole a chave aqui" autocomplete="off" spellcheck="false">
+</section>
 
-<h2>3) Como o agente atende</h2>
-<label>Nome do restaurante</label><input id="nome" value="${esc(cfg.nome)}">
-<label>Tom de voz</label><input id="tom" value="${esc(cfg.tom)}">
-<label>Regras especiais (ex.: não fazemos entrega após 22h)</label>
-<textarea id="regras" rows="3">${esc(cfg.regras)}</textarea>
-<h2>4) Cardápio</h2>
-<p>Itens cadastrados: <strong>${cfg.catalogoItens ?? 0}</strong>. Adicione um item (nome e preço em reais):</p>
-<label>Nome do item</label><input id="item-nome" placeholder="Ex.: Pizza Mussarela Grande">
-<label>Preço (R$)</label><input id="item-preco" inputmode="decimal" placeholder="Ex.: 49,90">
-<label>Categoria</label><input id="item-categoria" placeholder="Ex.: pizzas">
-<button onclick="adicionarItem()">Adicionar item ao cardápio</button>
-<h2>5) Salvar</h2>
-<label>Seu token FoodFlow (recebido no cadastro)</label>
-<input id="apikey" type="password" autocomplete="off" placeholder="ff_...">
-<button onclick="salvar()">Salvar configurações</button>
-<p id="msg"></p>
+<section>
+<h2>3. Como o agente atende</h2>
+<label for="nome">Nome do restaurante</label><input id="nome" value="${esc(cfg.nome)}">
+<label for="tom">Tom de voz</label><input id="tom" value="${esc(cfg.tom)}">
+<label for="regras">Regras especiais</label>
+<textarea id="regras" rows="3" placeholder="Ex.: não fazemos entrega após as 22h">${esc(cfg.regras)}</textarea>
+</section>
+
+<section>
+<h2>4. Cardápio</h2>
+<p>Itens cadastrados: <strong>${cfg.catalogoItens ?? 0}</strong>.</p>
+<label for="item-nome">Nome do item</label><input id="item-nome" placeholder="Ex.: Pizza Mussarela Grande">
+<label for="item-preco">Preço (R$)</label><input id="item-preco" inputmode="decimal" placeholder="Ex.: 49,90">
+<label for="item-categoria">Categoria</label><input id="item-categoria" placeholder="Ex.: pizzas">
+<button type="button" onclick="adicionarItem()">Adicionar item ao cardápio</button>
+</section>
+
+<section>
+<h2>5. Salvar</h2>
+<label for="apikey">Token de acesso do restaurante</label>
+<input id="apikey" type="password" autocomplete="off" spellcheck="false" placeholder="Token recebido no cadastro">
+<button type="button" onclick="salvar()">Salvar configurações</button>
+<p id="msg" role="status"></p>
+</section>
+<footer>FoodFlow — atendimento e pedidos pelo WhatsApp</footer>
 <script>
 async function salvar(){
   const corpo={nome:document.getElementById('nome').value,tom:document.getElementById('tom').value,
@@ -61,7 +85,8 @@ async function salvar(){
     headers:{'Content-Type':'application/json','x-tenant-token':document.getElementById('apikey').value},
     body:JSON.stringify(corpo)});
   const d=await r.json().catch(()=>({}));
-  document.getElementById('msg').textContent=r.ok?'✅ Salvo! Recarregue a página para conferir.':'❌ '+(d.aviso||d.erro||'erro ao salvar');
+  document.getElementById('msg').textContent=r.ok?'Configurações salvas. Recarregue a página para conferir.':(d.aviso||d.erro||'Não foi possível salvar. Confira o token de acesso.');
+  if(r.ok){document.getElementById('stripe').value='';document.getElementById('openai').value='';}
 }
 async function adicionarItem(){
   const preco=parseFloat(document.getElementById('item-preco').value.replace(',','.'));
@@ -71,7 +96,7 @@ async function adicionarItem(){
     headers:{'Content-Type':'application/json','x-tenant-token':document.getElementById('apikey').value},
     body:JSON.stringify(corpo)});
   const d=await r.json().catch(()=>({}));
-  document.getElementById('msg').textContent=r.ok?'✅ Item adicionado ao cardápio!':'❌ '+(d.aviso||d.erro||'erro ao adicionar item (confira o token)');
+  document.getElementById('msg').textContent=r.ok?'Item adicionado ao cardápio.':(d.aviso||d.erro||'Não foi possível adicionar o item. Confira o token de acesso.');
 }
 </script></body></html>`;
 }

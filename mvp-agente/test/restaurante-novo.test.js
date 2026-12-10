@@ -46,7 +46,8 @@ test('cadastro gera token uma vez; página não cria tenant nem expõe créditos
   const pagina = await get(base, '/configuracoes/wilson-pizza');
   assert.equal(pagina.status, 200);
   assert.doesNotMatch(pagina.texto, /Créditos de atendimento/);
-  assert.match(pagina.texto, /Seu token FoodFlow/);
+  assert.match(pagina.texto, /Token de acesso do restaurante/);
+  assert.doesNotMatch(pagina.texto, /sk_test|sk_live|senha de teste|usu[aá]rio demo|demonstra[cç][aã]o/i);
 });
 
 test('restaurante salva as próprias chaves com o token dele, não com a API_KEY', async (t) => {
