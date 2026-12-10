@@ -77,6 +77,14 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
     for (const adId of linha.adicionais) {
       unitario += item.adicionais.find((a) => a.id === adId).precoCentavos;
     }
+    for (const grupo of item.gruposOpcoes || []) {
+      const escolhidas = (linha.opcoes?.[grupo.id] || [])
+        .map((id) => grupo.opcoes.find((o) => o.id === id)).filter(Boolean);
+      const precoOp = (o) => o.precosPorTamanho?.[linha.tamanhoId] ?? o.precoCentavos ?? 0;
+      if (grupo.regra === 'fracionado' && escolhidas.length) {
+        unitario += Math.round(escolhidas.reduce((t, o) => t + precoOp(o), 0) / escolhidas.length);
+      } else for (const o of escolhidas) unitario += precoOp(o);
+    }
     return { unitarioCentavos: unitario, totalCentavos: unitario * linha.quantidade };
   }
   function linhasDetalhadas(telefone) {
@@ -90,6 +98,8 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
       return {
         indice, itemId: linha.itemId, nome: item.nome, tamanho: tamanho.nome,
         adicionais: linha.adicionais.map((id) => item.adicionais.find((a) => a.id === id).nome),
+        opcoes: Object.fromEntries((item.gruposOpcoes || []).map((g) => [g.nome,
+          (linha.opcoes?.[g.id] || []).map((id) => g.opcoes.find((o) => o.id === id)?.nome).filter(Boolean)])),
         quantidade: linha.quantidade, unitarioCentavos, totalCentavos,
       };
     });
@@ -114,7 +124,7 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
     const achados = catalogo.itens.filter((i) => normalizar(i.nome).includes(t) || normalizar(i.descricao).includes(t));
     return { ok: true, itens: achados.map((i) => ({ id: i.id, nome: i.nome, disponivel: i.disponivel })) };
   }
-  function adicionar_ao_carrinho(telefone, { itemId, tamanhoId, adicionais = [], quantidade = 1 } = {}) {
+  function adicionar_ao_carrinho(telefone, { itemId, tamanhoId, adicionais = [], quantidade = 1, opcoes = {} } = {}) {
     const item = itemPorId(itemId);
     if (!item) return { ok: false, erro: 'item_nao_encontrado' };
     if (!item.disponivel) return { ok: false, erro: 'item_indisponivel', nome: item.nome };
@@ -123,12 +133,22 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
     for (const adId of adicionais) {
       if (!item.adicionais.some((a) => a.id === adId)) return { ok: false, erro: 'adicional_invalido', adicional: adId };
     }
+    for (const grupo of item.gruposOpcoes || []) {
+      const sel = opcoes[grupo.id] || [];
+      const max = grupo.maxPorTamanho?.[tamanho.id] ?? grupo.max ?? 99;
+      if (!Array.isArray(sel) || sel.length < (grupo.min || 0) || sel.length > max
+        || sel.some((id) => !grupo.opcoes.some((o) => o.id === id
+          && (o.precosPorTamanho ? o.precosPorTamanho[tamanho.id] !== undefined : true)))) {
+        return { ok: false, erro: 'opcoes_invalidas', grupo: grupo.id, min: grupo.min || 0, max };
+      }
+    }
     if (!Number.isInteger(quantidade) || quantidade < 1 || quantidade > 50) return { ok: false, erro: 'quantidade_invalida' };
     const carrinho = carrinhoDe(telefone);
     const existente = carrinho.itens.find((l) => l.itemId === itemId && l.tamanhoId === tamanho.id
-      && JSON.stringify([...l.adicionais].sort()) === JSON.stringify([...adicionais].sort()));
+      && JSON.stringify([...l.adicionais].sort()) === JSON.stringify([...adicionais].sort())
+      && JSON.stringify(l.opcoes || {}) === JSON.stringify(opcoes));
     if (existente) existente.quantidade += quantidade;
-    else carrinho.itens.push({ itemId, tamanhoId: tamanho.id, adicionais: [...adicionais], quantidade });
+    else carrinho.itens.push({ itemId, tamanhoId: tamanho.id, adicionais: [...adicionais], opcoes, quantidade });
     persistirCarrinho(telefone);
     return { ok: true, resumo: resumo_pedido(telefone) };
   }

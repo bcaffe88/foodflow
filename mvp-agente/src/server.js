@@ -7,6 +7,7 @@ const { criarN8n } = require('./n8n');
 const { criarPersistencia } = require('./persistencia');
 const { criarTenants } = require('./tenants');
 const { paginaConfiguracoes } = require('./onboarding');
+const { paginaCardapio } = require('./cardapio-publico');
 
 function criarServidor({ agente, stripe, n8n = criarN8n(),
   env = process.env, persistencia, tenants, fetchImpl, agora } = {}) {
@@ -226,6 +227,31 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
         }
         const r = await fn(corpo);
         return responder(res, r && r.ok === false ? 422 : 200, r);
+      }
+      const cardapioPagina = caminho.match(/^\/cardapio\/([a-z0-9-_]+)$/);
+      if (req.method === 'GET' && cardapioPagina) {
+        const perfil = await tenantsSvc.obterExistente(cardapioPagina[1]);
+        const catalogo = perfil && await tenantsSvc.obterCatalogo(cardapioPagina[1]);
+        if (!perfil || !catalogo) return responder(res, 404, { ok: false, erro: 'cardapio_nao_encontrado' });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end(paginaCardapio(perfil, catalogo));
+      }
+      const pedidoPublico = caminho.match(/^\/api\/cardapio\/([a-z0-9-_]+)\/pedido$/);
+      if (req.method === 'POST' && pedidoPublico) {
+        const corpo = JSON.parse((await lerCorpo(req)) || '{}');
+        if (!corpo.telefone || !Array.isArray(corpo.itens) || !corpo.itens.length) {
+          return responder(res, 422, { ok: false, erro: 'telefone_e_itens_obrigatorios' });
+        }
+        const rAgente = await agentePara(pedidoPublico[1]);
+        if (!rAgente.ok) return responder(res, 404, rAgente);
+        for (const item of corpo.itens) {
+          const add = rAgente.agente.adicionar_ao_carrinho(corpo.telefone, item);
+          if (!add.ok) return responder(res, 422, add);
+        }
+        const r = rAgente.agente.fechar_pedido(corpo.telefone, corpo);
+        if (r.ok) evento('pedido_criado', { pedidoId: r.pedido.id, tenant_id: pedidoPublico[1],
+          totalCentavos: r.pedido.totalCentavos, telefone: corpo.telefone });
+        return responder(res, r.ok ? 201 : 422, r);
       }
       const configPagina = caminho.match(/^\/configuracoes\/([a-z0-9-_]+)$/);
       if (req.method === 'GET' && configPagina) {

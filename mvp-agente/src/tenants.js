@@ -1,5 +1,6 @@
 'use strict';
 const crypto = require('node:crypto');
+const { catalogoWilson } = require('./cardapio-wilson');
 
 // Perfil/configuração por restaurante (tenant) + créditos de atendimento.
 // Segredos do cliente (Stripe/OpenAI) são guardados CIFRADOS (AES-256-GCM)
@@ -312,9 +313,23 @@ function criarTenants({ persistencia = null, catalogo = null, env = process.env 
         if (!texto(a?.nome, 60) || preco === null || preco < 0) return { ok: false, erro: 'adicional_invalido', item: nome };
         adicionais.push({ id: slug(a.id || a.nome), nome: texto(a.nome, 60), precoCentavos: preco });
       }
+      const gruposOpcoes = [];
+      for (const g of bruto.gruposOpcoes || []) {
+        const opcoes = [];
+        for (const o of g.opcoes || []) {
+          const precosPorTamanho = o.precosPorTamanho
+            ? Object.fromEntries(Object.entries(o.precosPorTamanho).map(([k, v]) => [slug(k), Math.round(Number(v))])) : undefined;
+          opcoes.push({ id: slug(o.id || o.nome), nome: texto(o.nome, 80),
+            precoCentavos: precoCentavosDe(o) ?? 0, ...(precosPorTamanho ? { precosPorTamanho } : {}) });
+        }
+        gruposOpcoes.push({ id: slug(g.id || g.nome), nome: texto(g.nome, 60), min: g.min || 0,
+          max: g.max ?? 99, ...(g.maxPorTamanho ? { maxPorTamanho: g.maxPorTamanho } : {}),
+          ...(g.regra ? { regra: g.regra } : {}), opcoes });
+      }
       itens.push({ id, categoriaId: slug(bruto.categoriaId || bruto.categoria || 'geral') || 'geral',
         nome, descricao: texto(bruto.descricao, 300), disponivel: bruto.disponivel !== false,
-        tamanhos, adicionais });
+        ...(bruto.imagem ? { imagem: texto(bruto.imagem, 500) } : {}),
+        tamanhos, adicionais, ...(gruposOpcoes.length ? { gruposOpcoes } : {}) });
     }
     const categoriasMap = new Map();
     for (const c of dados.categorias || []) {
@@ -344,6 +359,7 @@ function criarTenants({ persistencia = null, catalogo = null, env = process.env 
   async function obterCatalogo(tenantId) {
     const perfil = await obterExistente(tenantId);
     if (!perfil) return null;
+    if (tenantId === 'wilson-pizza' && ((perfil.catalogo?.itens?.length || 0) > 20 || perfil.nome === 'Wilson Pizzas Forno a Lenha')) return catalogoWilson; // importado iFood -> versão com opções
     if (perfil.catalogo) return perfil.catalogo;
     return tenantId === catalogo?.tenantId ? catalogo : null;
   }
