@@ -2,7 +2,9 @@
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { criarAgente } = require('./agente');
-const { catalogoExemplo } = require('./catalogo');
+const { catalogoWilson } = require('./cardapio-wilson');
+const { criarAuth } = require('./auth');
+const { paginaLogin, paginaCadastro, paginaPainel } = require('./paginas-auth');
 const { criarStripe } = require('./stripe');
 const { criarN8n } = require('./n8n');
 const { criarPersistencia } = require('./persistencia');
@@ -23,10 +25,12 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
     webhookSecret: env.STRIPE_WEBHOOK_SECRET, fetchImpl });
   // DATABASE_URL presente -> Postgres multi-tenant; sem ela -> memória.
   const pers = persistencia || (agente ? null : criarPersistencia({ databaseUrl: env.DATABASE_URL }));
-  const ag = agente || criarAgente({ catalogo: catalogoExemplo, persistencia: pers, agora });
+  // Restaurante padrão = Wilson Pizzas Forno a Lenha (cadastrado real).
+  const ag = agente || criarAgente({ catalogo: catalogoWilson, persistencia: pers, agora });
   const producao = env.NODE_ENV === 'production';
-  const tenantsSvc = tenants || criarTenants({ persistencia: pers, catalogo: catalogoExemplo, env });
-  const tenantPadrao = catalogoExemplo.tenantId;
+  const tenantsSvc = tenants || criarTenants({ persistencia: pers, catalogo: ag.catalogoAtual, env });
+  const tenantPadrao = ag.catalogoAtual.tenantId;
+  const authSvc = criarAuth({ persistencia: pers, tenants: tenantsSvc, agora });
   // Autorização da PLATAFORMA (equipe FoodFlow).
   const autorizadoPlataforma = (req) => {
     const chave = env.API_KEY || env.ADMIN_API_KEY;
@@ -35,14 +39,41 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
     const b = Buffer.from(chave);
     return a.length === b.length && crypto.timingSafeEqual(a, b);
   };
-  // Restaurante usa o token PRÓPRIO (header x-tenant-token), gerado no cadastro.
-  const autorizadoTenant = async (req, tenantId) =>
-    autorizadoPlataforma(req) || tenantsSvc.verificarToken(tenantId, req.headers['x-tenant-token']);
+  // Restaurante usa o token PRÓPRIO (header x-tenant-token) OU a sessão de
+  // login vinculada ao próprio tenant.
+  const tokenSessao = (req) => {
+    const bearer = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/i)?.[1];
+    if (bearer) return bearer;
+    const cookie = String(req.headers.cookie || '').split(';').map((c) => c.trim())
+      .find((c) => c.startsWith('ff_sessao='));
+    return cookie ? decodeURIComponent(cookie.slice('ff_sessao='.length)) : null;
+  };
+  const usuarioReq = (req) => authSvc.usuarioDaSessao(tokenSessao(req));
+  const autorizadoTenant = async (req, tenantId) => {
+    if (autorizadoPlataforma(req)) return true;
+    if (await tenantsSvc.verificarToken(tenantId, req.headers['x-tenant-token'])) return true;
+    const u = await usuarioReq(req);
+    return Boolean(u && u.papel === 'restaurante' && u.tenantId === tenantId);
+  };
 
   const responder = (res, status, obj) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
     res.end(JSON.stringify(obj));
+  };
+  const responderHtml = (res, html, status = 200) => {
+    res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+    return res.end(html);
+  };
+  const cookieSessao = (token, expiraEm) =>
+    `ff_sessao=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Expires=${new Date(expiraEm).toUTCString()}${producao ? '; Secure' : ''}`;
+  const responderAuth = (res, status, r) => {
+    const { token, ...publico } = r;
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+      ...(token ? { 'Set-Cookie': cookieSessao(token, r.expiraEm) } : {}) });
+    return res.end(JSON.stringify({ ...publico, ...(token ? { token } : {}) }));
   };
   const lerCorpo = (req) => new Promise((resolve, reject) => {
     const chunks = []; let tamanho = 0;
@@ -60,7 +91,7 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
   };
 
   // Um agente por tenant, com o catálogo DO tenant (persistido no perfil).
-  // O tenant de exemplo usa o agente padrão (compatibilidade).
+  // O restaurante padrão usa o agente padrão.
   const agentes = new Map([[tenantPadrao, ag]]);
   async function agentePara(tenantId) {
     const tid = tenantId || tenantPadrao;
@@ -90,7 +121,7 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
   }
 
   // Ferramentas do agente expostas via POST /api/pedido/<nome>.
-  // tenantId no corpo escolhe o restaurante; sem ele, o de exemplo (compat).
+  // tenantId no corpo escolhe o restaurante; sem ele, o padrão (Wilson).
   const comAgente = (fn) => async (b) => {
     const r = await agentePara(b.tenantId);
     return r.ok ? fn(r.agente, b, r.tenantId) : r;
@@ -190,7 +221,7 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
           }
         }
         const corpo = JSON.parse(rawWa || '{}');
-        // Tenant: ?tenant_id= explícito, senão phone_number_id da Meta, senão exemplo.
+        // Tenant: ?tenant_id= explícito, senão phone_number_id da Meta, senão o padrão.
         let perfil = null;
         const explicito = url.searchParams.get('tenant_id') || corpo.tenantId;
         if (explicito) perfil = await tenantsSvc.obterExistente(explicito);
@@ -311,7 +342,10 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
           const add = rAgente.agente.adicionar_ao_carrinho(telefone, item);
           if (!add.ok) { rAgente.agente.limpar_carrinho(telefone); return responder(res, 422, add); }
         }
-        const r = rAgente.agente.fechar_pedido(telefone, { ...corpo, taxaAConfirmar: true });
+        const cliente = await usuarioReq(req).catch(() => null);
+        const r = rAgente.agente.fechar_pedido(telefone, { ...corpo, taxaAConfirmar: true,
+          usuarioId: cliente?.papel === 'consumidor' ? cliente.id : null,
+          nomeCliente: corpo.nome || (cliente?.papel === 'consumidor' ? cliente.nome : null) });
         if (r.ok) evento('pedido_criado', { pedidoId: r.pedido.id, tenant_id: pedidoPublico[1],
           totalCentavos: r.pedido.totalCentavos, telefone: corpo.telefone });
         return responder(res, r.ok ? 201 : 422, r);
@@ -387,6 +421,159 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
         }
         return responder(res, 405, { ok: false, erro: 'metodo_nao_permitido' });
       }
+      // ---- Acesso: restaurante, motoboy e consumidor (fluxos restaurados) ----
+      const paginaAcesso = caminho.match(/^\/(login|cadastro)(?:\/(restaurante|motoboy|consumidor))?$/);
+      if (req.method === 'GET' && paginaAcesso) {
+        const papel = paginaAcesso[2] || 'consumidor';
+        return responderHtml(res, paginaAcesso[1] === 'login' ? paginaLogin(papel) : paginaCadastro(papel));
+      }
+      const paginaPainelMatch = caminho.match(/^\/painel\/(restaurante|motoboy|consumidor)$/);
+      if (req.method === 'GET' && paginaPainelMatch) {
+        return responderHtml(res, paginaPainel(paginaPainelMatch[1]));
+      }
+      // Endereços do FoodFlow antigo apontando para os fluxos atuais.
+      const legado = { '/register': '/cadastro/consumidor', '/register-restaurant': '/cadastro/restaurante',
+        '/register-driver': '/cadastro/motoboy', '/restaurant/dashboard': '/painel/restaurante',
+        '/driver/dashboard': '/painel/motoboy', '/delivery': '/painel/motoboy',
+        '/customer/orders': '/painel/consumidor', '/meus-pedidos': '/painel/consumidor' };
+      if (req.method === 'GET' && legado[caminho]) {
+        res.writeHead(302, { Location: legado[caminho] }); return res.end();
+      }
+      const cadastroMatch = caminho.match(/^\/api\/auth\/cadastro\/(restaurante|motoboy|consumidor)$/);
+      if (req.method === 'POST' && cadastroMatch) {
+        const corpo = JSON.parse((await lerCorpo(req)) || '{}');
+        const r = await authSvc.cadastrar(cadastroMatch[1], corpo);
+        if (!r.ok) return responder(res, r.erro === 'email_ja_cadastrado' ? 409
+          : r.erro === 'vinculo_nao_autorizado' ? 403 : 422, r);
+        return responderAuth(res, 201, r);
+      }
+      // Compatibilidade com o contrato antigo: POST /api/auth/register {papel|role,...}
+      if (req.method === 'POST' && (caminho === '/api/auth/register' || caminho === '/api/auth/register-driver')) {
+        const corpo = JSON.parse((await lerCorpo(req)) || '{}');
+        const papel = caminho.endsWith('register-driver') ? 'motoboy'
+          : { customer: 'consumidor', consumidor: 'consumidor', driver: 'motoboy', motoboy: 'motoboy',
+              restaurant_owner: 'restaurante', restaurante: 'restaurante' }[corpo.papel || corpo.role] || 'consumidor';
+        const r = await authSvc.cadastrar(papel, { ...corpo, nome: corpo.nome || corpo.name || corpo.fullName,
+          senha: corpo.senha || corpo.password, telefone: corpo.telefone || corpo.phone });
+        if (!r.ok) return responder(res, r.erro === 'email_ja_cadastrado' ? 409 : 422, r);
+        return responderAuth(res, 201, r);
+      }
+      if (req.method === 'POST' && caminho === '/api/auth/login') {
+        const corpo = JSON.parse((await lerCorpo(req)) || '{}');
+        const papel = { customer: 'consumidor', driver: 'motoboy', restaurant_owner: 'restaurante' }[corpo.papel || corpo.role]
+          || corpo.papel || undefined;
+        const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || '?';
+        const r = await authSvc.login({ email: corpo.email, senha: corpo.senha || corpo.password, papel }, ip);
+        if (!r.ok) return responder(res, r.erro === 'muitas_tentativas' ? 429 : 401, r);
+        return responderAuth(res, 200, r);
+      }
+      if (req.method === 'POST' && caminho === '/api/auth/logout') {
+        await authSvc.logout(tokenSessao(req));
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+          'Set-Cookie': `ff_sessao=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${producao ? '; Secure' : ''}` });
+        return res.end(JSON.stringify({ ok: true }));
+      }
+      if (req.method === 'GET' && (caminho === '/api/auth/me' || caminho === '/api/auth/eu')) {
+        const u = await usuarioReq(req);
+        return u ? responder(res, 200, { ok: true, usuario: u })
+          : responder(res, 401, { ok: false, erro: 'nao_autenticado' });
+      }
+      // ---- Painéis ----
+      const nomeRestauranteDe = async (tid) => (await tenantsSvc.obterExistente(tid).catch(() => null))?.nome || tid;
+      const todosPedidos = async () => {
+        const mapa = new Map();
+        for (const a of agentes.values()) for (const p of a._estado.pedidos.values()) mapa.set(p.id, p);
+        if (pers?.listarPedidos) {
+          for (const p of await pers.listarPedidos().catch(() => [])) if (!mapa.has(p.id)) mapa.set(p.id, p);
+        }
+        return [...mapa.values()].sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm)));
+      };
+      const comNomeRestaurante = async (pedidos) => {
+        const nomes = {};
+        for (const p of pedidos) nomes[p.tenantId] ??= await nomeRestauranteDe(p.tenantId);
+        return pedidos.map((p) => ({ ...p, nomeRestaurante: nomes[p.tenantId] }));
+      };
+      const painelMatch = caminho.match(/^\/api\/painel\/(restaurante|motoboy|consumidor)$/);
+      if (req.method === 'GET' && painelMatch) {
+        const papel = painelMatch[1];
+        const u = await usuarioReq(req);
+        if (!u) return responder(res, 401, { ok: false, erro: 'nao_autenticado' });
+        if (u.papel !== papel) return responder(res, 403, { ok: false, erro: 'papel_nao_autorizado' });
+        const brlPainel = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        if (papel === 'restaurante') {
+          const rAgente = await agentePara(u.tenantId);
+          const pedidos = rAgente.ok
+            ? [...rAgente.agente._estado.pedidos.values()]
+                .sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm))) : [];
+          const hoje = new Date().toISOString().slice(0, 10);
+          const deHoje = pedidos.filter((p) => String(p.criadoEm).startsWith(hoje) && p.status !== 'cancelado');
+          return responder(res, 200, { ok: true, usuario: u,
+            pedidos: await comNomeRestaurante(pedidos),
+            motoboys: await authSvc.motoboysDoTenant(u.tenantId),
+            stats: [
+              { rotulo: 'Pedidos hoje', valor: String(deHoje.length) },
+              { rotulo: 'Em andamento', valor: String(pedidos.filter((p) => !['entregue', 'cancelado'].includes(p.status)).length) },
+              { rotulo: 'Faturamento de hoje', valor: brlPainel(deHoje.reduce((s, p) => s + p.totalCentavos, 0)) },
+            ] });
+        }
+        if (papel === 'motoboy') {
+          const pedidos = (await todosPedidos()).filter((p) => p.motoboyId === u.id);
+          const hoje = new Date().toISOString().slice(0, 10);
+          return responder(res, 200, { ok: true, usuario: u,
+            pedidos: await comNomeRestaurante(pedidos),
+            stats: [
+              { rotulo: 'Entregas atribuídas', valor: String(pedidos.filter((p) => p.status !== 'entregue').length) },
+              { rotulo: 'Entregues hoje', valor: String(pedidos.filter((p) => p.status === 'entregue' && String(p.criadoEm).startsWith(hoje)).length) },
+              { rotulo: 'Total de entregas', valor: String(pedidos.filter((p) => p.status === 'entregue').length) },
+            ] });
+        }
+        const pedidos = (await todosPedidos()).filter((p) => p.usuarioId === u.id
+          || (u.telefone && p.telefone === u.telefone));
+        return responder(res, 200, { ok: true, usuario: u,
+          pedidos: await comNomeRestaurante(pedidos),
+          stats: [
+            { rotulo: 'Meus pedidos', valor: String(pedidos.length) },
+            { rotulo: 'Em andamento', valor: String(pedidos.filter((p) => !['entregue', 'cancelado'].includes(p.status)).length) },
+            { rotulo: 'Entregues', valor: String(pedidos.filter((p) => p.status === 'entregue').length) },
+          ] });
+      }
+      const acaoRestaurante = caminho.match(/^\/api\/painel\/restaurante\/pedidos\/([^/]+)\/(status|atribuir-motoboy)$/);
+      if (req.method === 'POST' && acaoRestaurante) {
+        const u = await usuarioReq(req);
+        if (!u || u.papel !== 'restaurante') return responder(res, 401, { ok: false, erro: 'nao_autenticado' });
+        const pedidoId = decodeURIComponent(acaoRestaurante[1]);
+        const rAgente = await agenteDoPedido(pedidoId);
+        if (!rAgente.ok) return responder(res, 404, { ok: false, erro: 'pedido_nao_encontrado' });
+        if (rAgente.tenantId !== u.tenantId) return responder(res, 403, { ok: false, erro: 'pedido_de_outro_restaurante' });
+        const corpo = JSON.parse((await lerCorpo(req)) || '{}');
+        if (acaoRestaurante[2] === 'status') {
+          const r = rAgente.agente.avancar_status(pedidoId, corpo.status);
+          if (r.ok) evento('status_mudou', { pedidoId, status: corpo.status, tenant_id: rAgente.tenantId });
+          return responder(res, r.ok ? 200 : 422, r);
+        }
+        const motoboy = await authSvc.motoboyPorId(corpo.motoboyId);
+        if (!motoboy) return responder(res, 422, { ok: false, erro: 'motoboy_nao_encontrado' });
+        if (motoboy.tenantId && motoboy.tenantId !== u.tenantId) {
+          return responder(res, 403, { ok: false, erro: 'motoboy_de_outro_restaurante' });
+        }
+        const r = rAgente.agente.atribuir_motoboy(pedidoId, motoboy);
+        if (r.ok) evento('motoboy_atribuido', { pedidoId, motoboyId: motoboy.id, tenant_id: rAgente.tenantId });
+        return responder(res, r.ok ? 200 : 422, r);
+      }
+      const acaoMotoboy = caminho.match(/^\/api\/painel\/motoboy\/pedidos\/([^/]+)\/(sair|entregue)$/);
+      if (req.method === 'POST' && acaoMotoboy) {
+        const u = await usuarioReq(req);
+        if (!u || u.papel !== 'motoboy') return responder(res, 401, { ok: false, erro: 'nao_autenticado' });
+        const pedidoId = decodeURIComponent(acaoMotoboy[1]);
+        const rAgente = await agenteDoPedido(pedidoId);
+        if (!rAgente.ok) return responder(res, 404, { ok: false, erro: 'pedido_nao_encontrado' });
+        const pedido = rAgente.agente._estado.pedidos.get(pedidoId);
+        if (pedido.motoboyId !== u.id) return responder(res, 403, { ok: false, erro: 'entrega_nao_atribuida_a_voce' });
+        const novoStatus = acaoMotoboy[2] === 'sair' ? 'saiu_entrega' : 'entregue';
+        const r = rAgente.agente.avancar_status(pedidoId, novoStatus);
+        if (r.ok) evento('status_mudou', { pedidoId, status: novoStatus, tenant_id: rAgente.tenantId });
+        return responder(res, r.ok ? 200 : 422, r);
+      }
       if (req.method === 'POST' && caminho === '/api/assinatura/checkout') {
         if (!autorizadoPlataforma(req)) return responder(res, 401, { ok: false, erro: 'api_key_invalida_ou_nao_configurada' });
         const corpo = JSON.parse((await lerCorpo(req)) || '{}');
@@ -400,7 +587,7 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
       return responder(res, e.status || 400, { ok: false, erro: e.status === 413 ? 'corpo_muito_grande' : 'requisicao_invalida', ...(producao ? {} : { detalhe: e.message }) });
     }
   });
-  return { server, agente: ag, persistencia: pers, tenants: tenantsSvc, agentes, evolution: evolutionSvc };
+  return { server, agente: ag, persistencia: pers, tenants: tenantsSvc, agentes, evolution: evolutionSvc, auth: authSvc };
 }
 
 if (require.main === module) {

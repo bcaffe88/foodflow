@@ -15,7 +15,9 @@ async function subir(opts = {}) {
   const cad = await fetch(`${base}/api/restaurantes`, { method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-api-key': ENV.API_KEY },
     body: JSON.stringify({ tenantId: 'wilson-pizza', nome: 'Wilson Pizzas' }) });
-  const { token } = await cad.json();
+  // Wilson já é restaurante cadastrado (tenant padrão): token via rotação.
+  const corpoCad = await cad.json();
+  const token = corpoCad.token || (await tenants.rotacionarToken('wilson-pizza')).token;
   return { server, tenants, base, token };
 }
 

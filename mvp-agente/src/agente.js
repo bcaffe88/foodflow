@@ -193,7 +193,7 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
       total: entrega === null ? null : brl(sub + entrega),
     };
   }
-  function fechar_pedido(telefone, { bairro, endereco, confirmado = false, taxaAConfirmar = false } = {}) {
+  function fechar_pedido(telefone, { bairro, endereco, confirmado = false, taxaAConfirmar = false, usuarioId = null, nomeCliente = null } = {}) {
     if (!dentroDoHorario()) return { ok: false, erro: 'fora_do_horario', horario: catalogo.horario };
     const linhas = linhasDetalhadas(telefone);
     if (linhas.length === 0) return { ok: false, erro: 'carrinho_vazio' };
@@ -216,7 +216,7 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
       taxaEntregaCentavos: entrega.taxaCentavos,
       totalCentavos: entrega.taxaCentavos === null ? resumo.subtotalCentavos : resumo.totalCentavos,
       taxaAConfirmar: entrega.taxaCentavos === null,
-      bairro, endereco, status: 'aguardando_confirmacao',
+      bairro, endereco, usuarioId, nomeCliente, motoboyId: null, motoboyNome: null, status: 'aguardando_confirmacao',
       historico: [{ status: 'aguardando_confirmacao', em: agora().toISOString() }],
       criadoEm: agora().toISOString(),
     };
@@ -240,6 +240,15 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
     const pedido = pedidos.get(pedidoId);
     if (!pedido) return { ok: false, erro: 'pedido_nao_encontrado' };
     return transicionar(pedido, novoStatus);
+  }
+  function atribuir_motoboy(pedidoId, motoboy) {
+    const pedido = pedidos.get(pedidoId);
+    if (!pedido) return { ok: false, erro: 'pedido_nao_encontrado' };
+    if (['entregue', 'cancelado'].includes(pedido.status)) return { ok: false, erro: 'pedido_encerrado', status: pedido.status };
+    pedido.motoboyId = motoboy.id; pedido.motoboyNome = motoboy.nome;
+    pedido.historico.push({ status: pedido.status, em: agora().toISOString(), motoboyId: motoboy.id });
+    persistirPedido(pedido);
+    return { ok: true, pedido: structuredClone(pedido) };
   }
   function gerar_pix(pedidoId) {
     const pedido = pedidos.get(pedidoId);
@@ -312,7 +321,7 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
   return {
     listar_categoria, buscar_item, adicionar_ao_carrinho, remover_item, limpar_carrinho,
     resumo_pedido, calcular_entrega, fechar_pedido, gerar_pix,
-    confirmar_pagamento, avancar_status, consultar_status, chamar_humano,
+    confirmar_pagamento, avancar_status, consultar_status, chamar_humano, atribuir_motoboy,
     registrar_mensagem, dentroDoHorario, processar_webhook_meta, processar_mensagem_externa, preparar, flushPersistencia,
     atualizarCatalogo(novo) { if (novo) catalogo = novo; },
     get catalogoAtual() { return catalogo; },

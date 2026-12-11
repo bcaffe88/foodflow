@@ -30,13 +30,15 @@ const get = async (base, caminho, headers = {}) => {
 test('cadastro gera token uma vez; página não cria tenant nem expõe créditos', async (t) => {
   const { server, base } = await subir(); t.after(() => server.close());
   // Sem chave da plataforma não cadastra.
-  assert.equal((await post(base, '/api/restaurantes', { nome: 'Wilson Pizza' })).status, 401);
+  assert.equal((await post(base, '/api/restaurantes', { nome: 'Loja Nova' })).status, 401);
   // Página de tenant inexistente: 404 e NÃO cria (cadastro depois funciona).
-  assert.equal((await get(base, '/configuracoes/wilson-pizza')).status, 404);
+  assert.equal((await get(base, '/configuracoes/loja-que-nao-existe')).status, 404);
+  // Wilson Pizzas Forno a Lenha já é restaurante cadastrado real (tenant padrão).
+  assert.equal((await get(base, '/configuracoes/wilson-pizza')).status, 200);
   const cad = await post(base, '/api/restaurantes',
     { nome: 'Wilson Pizza', horario: { abre: 0, fecha: 0 }, whatsappPhoneNumberId: '123456' }, PLATAFORMA);
   assert.equal(cad.status, 201);
-  assert.equal(cad.corpo.tenantId, 'wilson-pizza');
+  assert.equal(cad.corpo.tenantId, 'wilson-pizza-2');
   assert.match(cad.corpo.token, /^ff_/);
   assert.ok(!JSON.stringify(cad.corpo.configuracao).includes('tokenHash'));
   // Duplicado não sobrescreve nem emite token novo.

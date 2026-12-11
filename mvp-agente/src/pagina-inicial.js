@@ -30,12 +30,16 @@ a.btn{display:inline-block;text-decoration:none;border-radius:14px;padding:15px 
 .price strong{font-size:34px;color:var(--gold2)} .price p{color:var(--muted);line-height:1.6;margin:6px 0 0;max-width:620px}
 footer{color:#968a78;font-size:13px;margin-top:34px;line-height:1.6}
 </style></head><body><main>
-<nav><div class="logo">Food<span>Flow</span></div><div class="badge">Para restaurantes</div></nav>
+<nav><div class="logo">Food<span>Flow</span></div><div style="display:flex;gap:8px;flex-wrap:wrap">
+<a class="btn ghost" style="padding:10px 16px" href="/login/restaurante">Restaurante</a>
+<a class="btn ghost" style="padding:10px 16px" href="/login/motoboy">Motoboy</a>
+<a class="btn ghost" style="padding:10px 16px" href="/login/consumidor">Consumidor</a>
+<a class="btn primary" style="padding:10px 16px" href="/cadastro/restaurante">Cadastrar restaurante</a></div></nav>
 <section class="hero">
 <h1>Seu cardápio, seu WhatsApp, <em>seu atendimento.</em></h1>
 <p class="lead">O FoodFlow reúne o cardápio online do restaurante, o cadastro completo dos produtos e o agente de atendimento conectado ao WhatsApp do próprio estabelecimento.</p>
 <div class="actions">
-<a class="btn primary" href="/cardapio/wilson-pizza">Ver cardápio em produção</a>
+<a class="btn primary" href="/cardapio/wilson-pizza">Ver cardápio da Wilson Pizzas</a>
 <a class="btn ghost" href="#como-funciona">Como funciona</a>
 </div></section>
 <section class="grid" id="como-funciona">
@@ -44,9 +48,14 @@ footer{color:#968a78;font-size:13px;margin-top:34px;line-height:1.6}
 <article class="card"><h2>Catálogo sob seu controle</h2><p>Cadastro e edição de itens, preços e adicionais, com importação em lote para montar o cardápio sem retrabalho.</p></article>
 <article class="card"><h2>Pagamento na sua conta</h2><p>Os pedidos dos clientes são pagos na conta Stripe do restaurante. A assinatura do FoodFlow é separada.</p></article>
 </section>
+<section class="grid">
+<article class="card"><h2>Área do restaurante</h2><p>Fila de pedidos, cardápio, WhatsApp por QR Code e atribuição de motoboys.</p><p style="margin-top:14px"><a class="btn ghost" href="/login/restaurante">Entrar</a> <a class="btn ghost" href="/cadastro/restaurante">Criar conta</a></p></article>
+<article class="card"><h2>Área do motoboy</h2><p>Entregas atribuídas a você, com confirmação de saída e de entrega.</p><p style="margin-top:14px"><a class="btn ghost" href="/login/motoboy">Entrar</a> <a class="btn ghost" href="/cadastro/motoboy">Criar conta</a></p></article>
+<article class="card"><h2>Área do consumidor</h2><p>Seus pedidos e o acompanhamento de cada entrega em um só lugar.</p><p style="margin-top:14px"><a class="btn ghost" href="/login/consumidor">Entrar</a> <a class="btn ghost" href="/cadastro/consumidor">Criar conta</a></p></article>
+</section>
 <section class="price"><div><strong>R$ 297/mês</strong><p>Assinatura do FoodFlow. Depois do cadastro, o restaurante recebe o link exclusivo das configurações para conectar o WhatsApp, cadastrar o catálogo e configurar os pagamentos.</p></div>
-<a class="btn primary" href="/cardapio/wilson-pizza">Conhecer a demonstração</a></section>
-<footer>FoodFlow · Cardápio e atendimento para restaurantes. A demonstração acima usa o cardápio real da Wilson Pizzas Forno a Lenha, em Ouricuri.</footer>
+<a class="btn primary" href="/cadastro/restaurante">Cadastrar meu restaurante</a></section>
+<footer>FoodFlow · Cardápio e atendimento para restaurantes. A Wilson Pizzas Forno a Lenha, em Ouricuri, já atende pelo FoodFlow: <a href="/cardapio/wilson-pizza" style="color:var(--gold2)">ver cardápio</a>.</footer>
 </main></body></html>`;
 }
 module.exports = { paginaInicial };

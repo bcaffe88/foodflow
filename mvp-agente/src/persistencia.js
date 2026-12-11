@@ -13,6 +13,7 @@ function criarPersistenciaMemoria() {
   const handoffs = [];
   const contadores = new Map();
   const tenants = new Map();
+  const usuarios = new Map(); const sessoes = new Map();
   return {
     modo: 'memoria',
     async init() {},
@@ -55,8 +56,18 @@ function criarPersistenciaMemoria() {
       const p = [...pedidos.values()].find((x) => x.id === pedidoId);
       return p ? clone(p) : null;
     },
+    async listarPedidos() { return [...pedidos.values()].map(clone); },
+    async salvarUsuario(u) { usuarios.set(u.id, clone(u)); },
+    async carregarUsuario(id) { const u = usuarios.get(id); return u ? clone(u) : null; },
+    async carregarUsuarioPorEmail(email) {
+      const u = [...usuarios.values()].find((x) => x.email === email); return u ? clone(u) : null;
+    },
+    async listarUsuarios() { return [...usuarios.values()].map(clone); },
+    async salvarSessao(sessao) { sessoes.set(sessao.tokenHash, clone(sessao)); },
+    async carregarSessao(tokenHash) { const x = sessoes.get(tokenHash); return x ? clone(x) : null; },
+    async apagarSessao(tokenHash) { sessoes.delete(tokenHash); },
     async fechar() {},
-    _dados: { carrinhos, pedidos, mensagens, handoffs, contadores, tenants },
+    _dados: { carrinhos, pedidos, mensagens, handoffs, contadores, tenants, usuarios, sessoes },
   };
 }
 
@@ -86,6 +97,13 @@ const DDL = [
   `CREATE TABLE IF NOT EXISTS foodflow_tenants (
      tenant_id TEXT PRIMARY KEY, dados JSONB NOT NULL,
      atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now())`,
+  `CREATE TABLE IF NOT EXISTS foodflow_usuarios (
+     id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, papel TEXT NOT NULL,
+     tenant_id TEXT, dados JSONB NOT NULL,
+     criado_em TIMESTAMPTZ NOT NULL DEFAULT now())`,
+  `CREATE TABLE IF NOT EXISTS foodflow_sessoes (
+     token_hash TEXT PRIMARY KEY, usuario_id TEXT NOT NULL,
+     expira_em TIMESTAMPTZ NOT NULL, dados JSONB NOT NULL)`,
 ];
 
 function sslPara(connectionString) {
@@ -180,6 +198,40 @@ function criarPersistenciaPostgres({ connectionString, poolImpl } = {}) {
     async carregarPedidoPorId(pedidoId) {
       const r = await q('SELECT dados FROM foodflow_pedidos WHERE id = $1 LIMIT 1', [pedidoId]);
       return r.rows[0] ? r.rows[0].dados : null;
+    },
+    async listarPedidos() {
+      const r = await q('SELECT dados FROM foodflow_pedidos ORDER BY criado_em DESC LIMIT 500');
+      return r.rows.map((row) => row.dados);
+    },
+    async salvarUsuario(u) {
+      await q(`INSERT INTO foodflow_usuarios (id, email, papel, tenant_id, dados) VALUES ($1,$2,$3,$4,$5)
+               ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, papel = EXCLUDED.papel,
+                 tenant_id = EXCLUDED.tenant_id, dados = EXCLUDED.dados`,
+        [u.id, u.email, u.papel, u.tenantId || null, JSON.stringify(u)]);
+    },
+    async carregarUsuario(id) {
+      const r = await q('SELECT dados FROM foodflow_usuarios WHERE id = $1', [id]);
+      return r.rows[0] ? r.rows[0].dados : null;
+    },
+    async carregarUsuarioPorEmail(email) {
+      const r = await q('SELECT dados FROM foodflow_usuarios WHERE email = $1', [email]);
+      return r.rows[0] ? r.rows[0].dados : null;
+    },
+    async listarUsuarios() {
+      const r = await q('SELECT dados FROM foodflow_usuarios ORDER BY criado_em');
+      return r.rows.map((row) => row.dados);
+    },
+    async salvarSessao(sessao) {
+      await q(`INSERT INTO foodflow_sessoes (token_hash, usuario_id, expira_em, dados) VALUES ($1,$2,$3,$4)
+               ON CONFLICT (token_hash) DO UPDATE SET dados = EXCLUDED.dados, expira_em = EXCLUDED.expira_em`,
+        [sessao.tokenHash, sessao.usuarioId, sessao.expiraEm, JSON.stringify(sessao)]);
+    },
+    async carregarSessao(tokenHash) {
+      const r = await q('SELECT dados FROM foodflow_sessoes WHERE token_hash = $1', [tokenHash]);
+      return r.rows[0] ? r.rows[0].dados : null;
+    },
+    async apagarSessao(tokenHash) {
+      await q('DELETE FROM foodflow_sessoes WHERE token_hash = $1', [tokenHash]);
     },
     async fechar() { if (pool && pool.end) await pool.end(); },
   };

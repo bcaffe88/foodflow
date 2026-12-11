@@ -87,7 +87,7 @@ section.cat .sub{color:var(--muted);font-size:14px;margin:0 0 18px}
 <div class="busca"><input id="busca" type="search" placeholder="Buscar no cardápio" oninput="render(this.value)"></div>
 <nav class="tabs"><div class="tabs-in" id="tabs"></div></nav>
 <main id="app"></main>
-<footer>${nome}${catalogo.cidade?' · '+esc(catalogo.cidade):''}</footer>
+<footer>${nome}${catalogo.cidade?' · '+esc(catalogo.cidade):''} · <a href="/login/consumidor">Entrar</a> · <a href="/painel/consumidor">Meus pedidos</a></footer>
 <div class="bar" id="bar"><button onclick="abrirCarrinho()"><span id="bar-qtd"></span><span id="bar-total"></span></button></div>
 <div class="scrim" id="scrim" onclick="fecharFolhas()"></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>

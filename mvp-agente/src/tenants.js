@@ -202,6 +202,9 @@ function criarTenants({ persistencia = null, catalogo = null, env = process.env 
   // semeado, para compatibilidade com o comportamento anterior.
   async function obterExistente(tenantId) {
     if (!TENANT_ID_RE.test(String(tenantId || ''))) return null;
+    // Tenant fictício antigo nunca aparece em página pública; só existe como
+    // catálogo injetado em testes internos.
+    if (tenantId === 'pizzaria-exemplo' && catalogo?.tenantId !== tenantId) return null;
     if (cache.has(tenantId)) return cache.get(tenantId);
     const perfil = persistencia?.carregarTenant
       ? await persistencia.carregarTenant(tenantId).catch(() => null) : null;
@@ -216,7 +219,7 @@ function criarTenants({ persistencia = null, catalogo = null, env = process.env 
     const nome = texto(dados.nome, 80);
     if (nome.length < 2) return { ok: false, erro: 'nome_invalido' };
     let tenantId = dados.tenantId ? String(dados.tenantId).trim() : slug(nome);
-    if (!TENANT_ID_RE.test(tenantId)) return { ok: false, erro: 'tenant_id_invalido' };
+    if (!TENANT_ID_RE.test(tenantId) || tenantId === 'pizzaria-exemplo') return { ok: false, erro: 'tenant_id_invalido' };
     if (await obterExistente(tenantId)) {
       if (dados.tenantId) return { ok: false, erro: 'tenant_ja_existe', tenantId };
       let n = 2;

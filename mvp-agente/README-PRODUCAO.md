@@ -28,9 +28,10 @@ Ferramentas: `listar-categoria`, `buscar-item`, `adicionar`, `remover`,
 Se `API_KEY` estiver definida, `/api/pedido/*` exige header `x-api-key`
 (plataforma) ou `x-tenant-token` do restaurante do pedido. Passe `tenantId`
 no corpo para operar no cardápio/pedido daquele restaurante; sem `tenantId`,
-vale o tenant de exemplo (compatibilidade). O webhook WhatsApp resolve o
-tenant por `?tenant_id=`, pelo `phone_number_id` da Meta cadastrado no
-perfil (`whatsappPhoneNumberId`), ou cai no exemplo.
+vale o restaurante padrão, Wilson Pizzas Forno a Lenha (`wilson-pizza`).
+O webhook WhatsApp resolve o tenant por `?tenant_id=`, pelo
+`phone_number_id` da Meta cadastrado no perfil (`whatsappPhoneNumberId`),
+ou cai no restaurante padrão.
 
 Eventos enviados ao n8n: `pedido_criado`, `pagamento_confirmado`,
 `status_mudou`, `handoff_humano` (retry simples; falha não bloqueia o pedido).
@@ -92,7 +93,7 @@ pague na página de checkout com cartão de teste, e confira
 - Cardápio é por tenant: cadastre em `POST /api/tenant/<tenant>/catalogo`
   (itens com `precoCentavos` ou `preco` em reais, `taxasEntrega` por bairro);
   fica persistido no perfil do tenant. Sem cardápio cadastrado, o pedido
-  daquele tenant é recusado (`catalogo_nao_cadastrado`) — nunca cai no exemplo.
+  daquele tenant é recusado (`catalogo_nao_cadastrado`) — nunca cai em outro restaurante.
 - Sem LLM nem envio WhatsApp neste pacote: a IA/n8n chama as ferramentas via API.
 - Nunca use chave Stripe real antes de validar tudo com chave de teste.
 
@@ -119,3 +120,21 @@ pague na página de checkout com cartão de teste, e confira
   `POST /api/tenant/<tenant>/creditos/recarregar` (admin, `x-api-key`).
   Com chave OpenAI própria, não debita créditos.
 - Rotas sensíveis em produção sem `API_KEY` ficam fechadas (401).
+
+## Acesso: restaurante, motoboy e consumidor
+
+Fluxos restaurados do FoodFlow antigo, com senha só como hash scrypt e
+sessão opaca (cookie HttpOnly; no banco, só o sha256 do token):
+
+- Login: `/login/restaurante`, `/login/motoboy`, `/login/consumidor`
+- Cadastro: `/cadastro/restaurante`, `/cadastro/motoboy`, `/cadastro/consumidor`
+- Painéis: `/painel/restaurante` (fila de pedidos, status, atribuir motoboy,
+  links de cardápio/configurações), `/painel/motoboy` (entregas atribuídas,
+  sair/entregue), `/painel/consumidor` (meus pedidos)
+- API: `POST /api/auth/cadastro/<papel>`, `POST /api/auth/login`,
+  `POST /api/auth/logout`, `GET /api/auth/me`, `GET /api/painel/<papel>`
+  (compatível também com `POST /api/auth/register` e `/api/auth/register-driver`)
+- Restaurante novo cria a própria loja no cadastro; vincular conta a loja já
+  cadastrada (ex.: Wilson Pizzas Forno a Lenha, `wilson-pizza`) exige o token
+  do restaurante. Usuários e sessões persistem em `foodflow_usuarios` e
+  `foodflow_sessoes` no Postgres.
