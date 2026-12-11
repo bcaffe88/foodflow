@@ -1,110 +1,55 @@
-# 🍕 PROJETO WILSON PIZZA - Arquivos do Código
+# FoodFlow MVP — núcleo do agente (protótipo local)
 
-Este diretório contém **todos os arquivos de código** necessários para o funcionamento da pizzaria Wilson Pizzaria.
+Protótipo testável do agente que atende, vende pelo cardápio e monta o pedido
+no WhatsApp, seguindo a arquitetura do relatório noturno FoodFlow + Sofia.
+Node.js puro, **sem dependências externas**, sem rede, sem produção.
 
-## 📂 Estrutura de Arquivos
+## Como rodar
 
-### 1. **schema.ts**
-- **Tipo**: TypeScript (Código)
-- **Origem**: `shared/schema.ts`
-- **Função**: Define tipos, interfaces e schemas do banco de dados
-- **Uso**: Importado por routes.ts e frontend
-- **Principais tipos**:
-  - Restaurante
-  - Pedidos
-  - Clientes
-  - Pagamentos
+```bash
+npm test     # 10 testes automatizados (node --test)
+node demo.js # simulação de um pedido completo no terminal
+```
 
-### 2. **routes.ts**
-- **Tipo**: TypeScript (Código)
-- **Origem**: `server/routes.ts`
-- **Função**: Define as rotas HTTP da API
-- **Endpoints principais**:
-  - `GET /api/restaurant/settings` - Validar horários
-  - `POST /api/whatsapp/order` - Enviar pedido à fila
-  - `POST /api/stripe/checkout` - Gerar link de pagamento
+## O que tem
 
-### 3. **n8n-api.ts**
-- **Tipo**: TypeScript (Código)
-- **Origem**: `server/n8n-api.ts`
-- **Função**: Integração com N8N API
-- **Uso**: Atualizar prompts do agente, gerenciar workflows
+- `src/catalogo.js` — catálogo de exemplo (pizzaria fictícia): categorias,
+  itens, tamanhos, adicionais, disponibilidade, taxa de entrega por bairro.
+  Preços em **centavos**.
+- `src/agente.js` — ferramentas do agente como funções puras:
+  `listar_categoria`, `buscar_item`, `adicionar_ao_carrinho`, `remover_item`,
+  `resumo_pedido`, `calcular_entrega`, `fechar_pedido` (confirmação explícita
+  obrigatória), `gerar_pix`, `consultar_status`, `chamar_humano`.
+  Carrinho por conversa (tenant + telefone). Máquina de estados do pedido com
+  transições validadas. Proteções da Sofia: anti-flood, horário de
+  funcionamento, handoff humano. Parser de webhook WhatsApp (formato Meta)
+  com idempotência por message id.
+- `src/pix.js` — provedor Pix **mock** com a interface do provedor real.
+- `test/agente.test.js` — fluxo completo, preço com adicionais/taxa,
+  confirmação obrigatória, idempotência, handoff, anti-flood, horário.
 
-### 4. **006_create_pizzaria_tables.sql**
-- **Tipo**: SQL (Database Migration)
-- **Origem**: `db/migrations/006_create_pizzaria_tables.sql`
-- **Função**: Cria 4 tabelas no PostgreSQL
-- **Tabelas criadas**:
-  1. `promotions` - Gerenciar promoções
-  2. `delivery_zones` - Taxas e zonas de entrega
-  3. `customer_preferences` - Preferências do cliente
-  4. `order_status_log` - Log de status de pedidos
+## Regra central
 
-### 5. **foodflow-whatsapp-workflow.json**
-- **Tipo**: JSON (N8N Workflow)
-- **Origem**: Exportação do N8N
-- **Função**: Define o workflow completo do WhatsApp
-- **Nós principais**:
-  - Webhook WhatsApp (entrada)
-  - Agente Principal (Wilson)
-  - 3 Tools HTTP (Horários, Pedido, Stripe)
-  - Webhook WhatsApp (saída)
-- **ID do Workflow**: `H5VKBLg9Ne0rGXhe`
+Preço, taxa e total são **sempre recalculados do catálogo** pelas ferramentas.
+Nenhum valor vem de texto livre — a IA conversa e chama ferramentas; quem
+calcula é o código.
 
-### 6. **replit.md**
-- **Tipo**: Markdown (Documentação)
-- **Origem**: Projeto Replit
-- **Função**: Rastreia progresso do projeto, decisões e configurações
-- **Conteúdo**:
-  - Overview do projeto
-  - Recent changes
-  - User preferences
-  - Project architecture
+## O que é mock / não existe ainda
 
----
+- Pix é fictício (código não pagável). Pagamento confirmado é chamada manual.
+- Estado em memória (some ao reiniciar). Sem banco, sem LLM, sem envio de
+  mensagem WhatsApp — só o parse do webhook recebido.
+- Catálogo é exemplo genérico, não é o cardápio de nenhum restaurante real.
 
-## 🚀 Como Usar Este Diretório
+## Próximos passos para ligar de verdade
 
-### Se você está **desenvolvendo novo código**:
-1. Consulte `schema.ts` para entender tipos disponíveis
-2. Implemente endpoints em `routes.ts`
-3. Adicione queries SQL em `006_create_pizzaria_tables.sql`
-
-### Se você está **atualizando o agente Wilson**:
-1. Edite o prompt manualmente no N8N UI
-2. OU use `n8n-api.ts` para atualizar via API
-
-### Se você está **testando o workflow**:
-1. Abra N8N: https://n8n-docker-production-6703.up.railway.app
-2. ID do workflow: `H5VKBLg9Ne0rGXhe`
-3. Teste com mensagem WhatsApp
-
-### Se você está **adicionando novas tables**:
-1. Crie nova migration SQL em `db/migrations/`
-2. Copie arquivo aqui para referência
-3. Execute migration no PostgreSQL
-
----
-
-## 📝 Próximas Ações (Phase 7)
-
-Consulte **`instruções/MARY_CONSULTING_TOOLS_USAGE.md`** para ver as 5 novas ferramentas propostas que usarão estas tabelas:
-
-1. **Menu Management Tool** - Usar cardápio dinâmico
-2. **Customer History Tool** - Reconhecer clientes regulares
-3. **Promotions Tool** - Oferecer promoções automáticas
-4. **Address Validation Tool** - Validar endereço + taxa entrega
-5. **Order Status Tool** - Rastreamento real-time
-
----
-
-## 🔗 Links Úteis
-
-- **N8N Workflow**: https://n8n-docker-production-6703.up.railway.app/editor/H5VKBLg9Ne0rGXhe
-- **Documentação completa**: Ver pasta `instruções/`
-- **Replit Project**: https://replit.com/
-
----
-
-**Última atualização**: Phase 6 (Agente Wilson completo)
-**Status**: 99% completo, pronto para testar
+1. **WhatsApp oficial** (Meta Cloud API direto ou BSP): número do restaurante,
+   webhook público chamando `processar_webhook_meta`, envio de respostas e
+   templates de status fora da janela de 24h.
+2. **Pix real**: implementar `criarCobranca` num PSP/banco e ligar o webhook
+   do provedor em `confirmar_pagamento`.
+3. **Núcleo foodflow**: trocar catálogo em memória pelo banco multi-tenant
+   (cardápio, pedidos, painel cozinha/motoboy/admin) e persistir carrinho,
+   pedidos e idempotência.
+4. **LLM com ferramentas**: a IA recebe as funções acima como tools; system
+   prompt com tom do restaurante e regra de nunca inventar preço.
