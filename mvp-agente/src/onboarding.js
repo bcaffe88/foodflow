@@ -11,24 +11,24 @@ function paginaConfiguracoes(cfg) {
 <style>
 :root{color-scheme:light}
 *{box-sizing:border-box}
-body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;max-width:760px;margin:0 auto;padding:32px 20px 56px;line-height:1.55;color:#17202a;background:#f7f8fa}
-header{margin-bottom:8px}.marca{font-size:13px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#c2410c}
-h1{font-size:26px;margin:6px 0 4px}h2{font-size:17px;margin:0 0 10px}
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;max-width:760px;margin:0 auto;padding:32px 20px 56px;line-height:1.55;color:#26221f;background:#f7f6f3}
+header{margin-bottom:8px}.marca{font-size:12px;font-weight:700;letter-spacing:.28em;text-transform:uppercase;color:#c9a35c}
+h1{font-family:Georgia,serif;font-weight:500;font-size:32px;margin:6px 0 4px}h2{font-size:17px;margin:0 0 10px}
 .sub{color:#52606d;margin:0 0 24px}
-section{background:#fff;border:1px solid #e3e8ee;border-radius:14px;padding:20px 22px;margin:16px 0}
+section{background:#fff;border:1px solid #ece7df;border-radius:20px;padding:24px 26px;margin:16px 0;box-shadow:0 10px 34px rgba(60,35,20,.06)}
 label{display:block;margin:14px 0 5px;font-weight:600;font-size:14px}
 input,textarea{width:100%;padding:11px 12px;border:1px solid #c3ccd6;border-radius:9px;font:inherit;background:#fff}
-input:focus,textarea:focus{outline:2px solid #f97316;outline-offset:1px;border-color:transparent}
-button{background:#ea580c;color:#fff;border:0;padding:12px 22px;border-radius:9px;font:inherit;font-weight:600;cursor:pointer;margin-top:18px}
-button:hover{background:#c2410c}
+input:focus,textarea:focus{outline:2px solid rgba(200,16,46,.35);outline-offset:1px;border-color:transparent}
+button{background:linear-gradient(135deg,#c8102e,#8f0b21);border-radius:999px;color:#fff;border:0;padding:12px 22px;border-radius:9px;font:inherit;font-weight:600;cursor:pointer;margin-top:18px}
+button:hover{filter:brightness(1.07)}
 ol{margin:8px 0;padding-left:20px}.estado{margin:12px 0 0;color:#52606d}
 .ok{color:#137333;font-weight:600}.aviso{color:#9a3412;font-weight:600}
-a{color:#c2410c}#msg{font-weight:600;min-height:1.4em}
+a{color:#a3162c}#msg{font-weight:600;min-height:1.4em}
 footer{color:#7a8794;font-size:13px;margin-top:24px;text-align:center}
 </style></head><body>
 <header><div class="marca">FoodFlow</div>
 <h1>Configurações do ${esc(cfg.nome)}</h1>
-<p class="sub">Pagamentos, atendimento e cardápio do seu restaurante em um só lugar. Suas chaves são armazenadas de forma cifrada e nunca são exibidas nesta página.</p></header>
+<p class="sub">Pagamentos, atendimento e cardápio do seu restaurante em um só lugar. Suas chaves são armazenadas de forma cifrada e nunca são exibidas nesta página. <a href="/cardapio/${esc(cfg.tenantId)}" target="_blank" rel="noopener">Ver cardápio público</a></p></header>
 
 <section>
 <h2>1. Receber pagamentos dos pedidos</h2>
@@ -54,6 +54,9 @@ footer{color:#7a8794;font-size:13px;margin-top:24px;text-align:center}
 <h2>3. Como o agente atende</h2>
 <label for="nome">Nome do restaurante</label><input id="nome" value="${esc(cfg.nome)}">
 <label for="tom">Tom de voz</label><input id="tom" value="${esc(cfg.tom)}">
+<label for="abre">Abre às (hora)</label><input id="abre" type="number" min="0" max="23" value="${cfg.horario?.abre ?? 18}">
+<label for="fecha">Fecha às (hora)</label><input id="fecha" type="number" min="0" max="23" value="${cfg.horario?.fecha ?? 23}">
+<label for="whatsapp">ID do número WhatsApp (Meta)</label><input id="whatsapp" inputmode="numeric" placeholder="${cfg.whatsappConfigurado ? 'Configurado — cole para trocar' : 'phone_number_id da Meta'}">
 <label for="regras">Regras especiais</label>
 <textarea id="regras" rows="3" placeholder="Ex.: não fazemos entrega após as 22h">${esc(cfg.regras)}</textarea>
 </section>
@@ -78,7 +81,8 @@ footer{color:#7a8794;font-size:13px;margin-top:24px;text-align:center}
 <script>
 async function salvar(){
   const corpo={nome:document.getElementById('nome').value,tom:document.getElementById('tom').value,
-    regras:document.getElementById('regras').value};
+    regras:document.getElementById('regras').value,horario:{abre:Number(document.getElementById('abre').value),fecha:Number(document.getElementById('fecha').value)}};
+  const w=document.getElementById('whatsapp').value.trim(); if(w) corpo.whatsappPhoneNumberId=w;
   const s=document.getElementById('stripe').value.trim(); if(s) corpo.stripeSecretKey=s;
   const o=document.getElementById('openai').value.trim(); if(o) corpo.openaiApiKey=o;
   const r=await fetch('/api/tenant/${esc(cfg.tenantId)}/configuracoes',{method:'POST',

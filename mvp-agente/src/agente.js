@@ -75,7 +75,7 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
     const tamanho = item.tamanhos.find((t) => t.id === linha.tamanhoId);
     let unitario = tamanho.precoCentavos;
     for (const adId of linha.adicionais) {
-      unitario += item.adicionais.find((a) => a.id === adId).precoCentavos;
+      unitario += item.adicionais.find((a) => a.id === adId)?.precoCentavos || 0;
     }
     for (const grupo of item.gruposOpcoes || []) {
       const escolhidas = (linha.opcoes?.[grupo.id] || [])
@@ -90,14 +90,14 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
   function linhasDetalhadas(telefone) {
     return carrinhoDe(telefone).itens.map((linha, indice) => {
       const item = itemPorId(linha.itemId);
-      if (!item) return { indice, itemId: linha.itemId, nome: linha.itemId, tamanho: '',
+      const tamanho = item?.tamanhos.find((t) => t.id === linha.tamanhoId);
+      if (!item || !tamanho) return { indice, itemId: linha.itemId, nome: item?.nome || linha.itemId, tamanho: '',
         adicionais: [], quantidade: linha.quantidade, unitarioCentavos: 0, totalCentavos: 0,
-        indisponivel: true }; // item saiu do cardápio depois de entrar no carrinho
-      const tamanho = item.tamanhos.find((t) => t.id === linha.tamanhoId);
+        indisponivel: true }; // item/tamanho saiu do cardápio depois de entrar no carrinho
       const { unitarioCentavos, totalCentavos } = precoLinha(linha);
       return {
         indice, itemId: linha.itemId, nome: item.nome, tamanho: tamanho.nome,
-        adicionais: linha.adicionais.map((id) => item.adicionais.find((a) => a.id === id).nome),
+        adicionais: linha.adicionais.map((id) => item.adicionais.find((a) => a.id === id)?.nome).filter(Boolean),
         opcoes: Object.fromEntries((item.gruposOpcoes || []).map((g) => [g.nome,
           (linha.opcoes?.[g.id] || []).map((id) => g.opcoes.find((o) => o.id === id)?.nome).filter(Boolean)])),
         quantidade: linha.quantidade, unitarioCentavos, totalCentavos,
@@ -122,7 +122,7 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
   function buscar_item(termo) {
     const t = normalizar(termo);
     const achados = catalogo.itens.filter((i) => normalizar(i.nome).includes(t) || normalizar(i.descricao).includes(t));
-    return { ok: true, itens: achados.map((i) => ({ id: i.id, nome: i.nome, disponivel: i.disponivel })) };
+    return { ok: true, itens: achados.slice(0, 20).map((i) => ({ id: i.id, nome: i.nome, disponivel: i.disponivel })) };
   }
   function adicionar_ao_carrinho(telefone, { itemId, tamanhoId, adicionais = [], quantidade = 1, opcoes = {} } = {}) {
     const item = itemPorId(itemId);
@@ -152,6 +152,10 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
     persistirCarrinho(telefone);
     return { ok: true, resumo: resumo_pedido(telefone) };
   }
+  function limpar_carrinho(telefone) {
+    carrinhos.delete(chave(telefone)); persistirCarrinho(telefone);
+    return { ok: true };
+  }
   function remover_item(telefone, indice) {
     const carrinho = carrinhoDe(telefone);
     if (!carrinho.itens[indice]) return { ok: false, erro: 'indice_invalido' };
@@ -179,12 +183,17 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
       total: entrega === null ? null : brl(sub + entrega),
     };
   }
-  function fechar_pedido(telefone, { bairro, endereco, confirmado = false } = {}) {
+  function fechar_pedido(telefone, { bairro, endereco, confirmado = false, taxaAConfirmar = false } = {}) {
     if (!dentroDoHorario()) return { ok: false, erro: 'fora_do_horario', horario: catalogo.horario };
     const linhas = linhasDetalhadas(telefone);
     if (linhas.length === 0) return { ok: false, erro: 'carrinho_vazio' };
     if (!endereco) return { ok: false, erro: 'endereco_obrigatorio' };
-    const entrega = calcular_entrega(bairro);
+    if (linhas.some((l) => l.indisponivel)) return { ok: false, erro: 'item_indisponivel_no_carrinho' };
+    if (catalogo.pedidoMinimoCentavos && subtotal(telefone) < catalogo.pedidoMinimoCentavos) {
+      return { ok: false, erro: 'pedido_minimo_nao_atingido', pedidoMinimoCentavos: catalogo.pedidoMinimoCentavos };
+    }
+    let entrega = calcular_entrega(bairro);
+    if (!entrega.ok && taxaAConfirmar) entrega = { ok: true, taxaCentavos: null };
     if (!entrega.ok) return entrega;
     const resumo = resumo_pedido(telefone, bairro);
     // Confirmação explícita é obrigatória: sem ela, devolve só o resumo.
@@ -195,7 +204,8 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
       tenantId: catalogo.tenantId, telefone, linhas,
       subtotalCentavos: resumo.subtotalCentavos,
       taxaEntregaCentavos: entrega.taxaCentavos,
-      totalCentavos: resumo.totalCentavos,
+      totalCentavos: entrega.taxaCentavos === null ? resumo.subtotalCentavos : resumo.totalCentavos,
+      taxaAConfirmar: entrega.taxaCentavos === null,
       bairro, endereco, status: 'aguardando_confirmacao',
       historico: [{ status: 'aguardando_confirmacao', em: agora().toISOString() }],
       criadoEm: agora().toISOString(),
@@ -282,7 +292,7 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
   }
 
   return {
-    listar_categoria, buscar_item, adicionar_ao_carrinho, remover_item,
+    listar_categoria, buscar_item, adicionar_ao_carrinho, remover_item, limpar_carrinho,
     resumo_pedido, calcular_entrega, fechar_pedido, gerar_pix,
     confirmar_pagamento, avancar_status, consultar_status, chamar_humano,
     registrar_mensagem, dentroDoHorario, processar_webhook_meta, preparar, flushPersistencia,

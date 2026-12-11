@@ -176,14 +176,20 @@ function criarTenants({ persistencia = null, catalogo = null, env = process.env 
     const itens = (catalogoTenant?.itens || []).filter((i) => i.disponivel)
       .map((i) => `- ${i.nome}: ${i.tamanhos.map((t) => `${t.nome} R$ ${(t.precoCentavos / 100).toFixed(2).replace('.', ',')}`).join(' | ')}`)
       .join('\n');
-    const bairros = Object.keys(catalogoTenant?.taxasEntrega || {}).join(', ');
+    const bairros = Object.entries(catalogoTenant?.taxasEntrega || {})
+      .map(([b, t]) => `${b} (R$ ${(t / 100).toFixed(2).replace('.', ',')})`).join(', ');
+    const opcoes = (catalogoTenant?.itens || []).filter((i) => i.gruposOpcoes?.length)
+      .map((i) => `- ${i.nome}: ${i.gruposOpcoes.map((g) => `${g.nome} [${g.opcoes.map((o) => o.nome).join(', ')}]`).join('; ')}`).join('\n');
     return [
       `Você é o atendente virtual do restaurante "${perfil.nome}" (tenant_id: ${perfil.tenantId}) no WhatsApp.`,
       `Atenda SOMENTE em nome do ${perfil.nome}; nunca mencione outro restaurante nem a plataforma FoodFlow.`,
       `Tom de voz: ${perfil.tom}. Horário de funcionamento: das ${perfil.horario.abre}h às ${perfil.horario.fecha}h.`,
       perfil.regras ? `Regras do restaurante: ${perfil.regras}` : '',
       itens ? `Cardápio disponível:\n${itens}` : 'Cardápio: consulte pelas ferramentas antes de oferecer qualquer item.',
-      bairros ? `Bairros atendidos na entrega: ${bairros}.` : '',
+      opcoes ? `Opções de montagem:\n${opcoes}` : '',
+      bairros ? `Taxas de entrega por bairro: ${bairros}. Bairro fora da lista: diga que a taxa será confirmada pelo restaurante, nunca invente valor.` : 'Taxa de entrega: será confirmada pelo restaurante; nunca invente valor.',
+      catalogoTenant?.pedidoMinimoCentavos ? `Pedido mínimo: R$ ${(catalogoTenant.pedidoMinimoCentavos / 100).toFixed(2).replace('.', ',')}.` : '',
+      'Fluxo: entenda o pedido, confirme tamanho/opções, peça nome, endereço e bairro, mostre resumo com subtotal, taxa (se conhecida) e total.',
       'Preços e total SEMPRE vêm das ferramentas/catálogo; nunca invente preço, item, prazo ou desconto.',
       'Monte o pedido, mostre o resumo com total e só feche após confirmação explícita do cliente.',
       'Se não souber responder ou o cliente pedir, chame um atendente humano.',

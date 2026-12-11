@@ -3,6 +3,7 @@
 module.exports={catalogoWilson:{
  "tenantId": "wilson-pizza",
  "nome": "Wilson Pizzas Forno a Lenha",
+ "cidade": "Ouricuri-PE", "avaliacao": 4.8, "pedidoMinimoCentavos": 1500, "abreTexto": "Abre às 18h",
  "horario": {
   "abre": 18,
   "fecha": 23

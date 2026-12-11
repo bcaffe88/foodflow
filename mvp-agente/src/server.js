@@ -1,5 +1,6 @@
 'use strict';
 const http = require('node:http');
+const crypto = require('node:crypto');
 const { criarAgente } = require('./agente');
 const { catalogoExemplo } = require('./catalogo');
 const { criarStripe } = require('./stripe');
@@ -24,19 +25,24 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
   const autorizadoPlataforma = (req) => {
     const chave = env.API_KEY || env.ADMIN_API_KEY;
     if (!chave) return !producao; // em produção sem API_KEY, rotas sensíveis fechadas
-    return req.headers['x-api-key'] === chave;
+    const a = Buffer.from(String(req.headers['x-api-key'] || ''));
+    const b = Buffer.from(chave);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
   };
   // Restaurante usa o token PRÓPRIO (header x-tenant-token), gerado no cadastro.
   const autorizadoTenant = async (req, tenantId) =>
     autorizadoPlataforma(req) || tenantsSvc.verificarToken(tenantId, req.headers['x-tenant-token']);
 
   const responder = (res, status, obj) => {
-    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
     res.end(JSON.stringify(obj));
   };
   const lerCorpo = (req) => new Promise((resolve, reject) => {
     const chunks = []; let tamanho = 0;
-    req.on('data', (c) => { tamanho += c.length; if (tamanho > 1_000_000) reject(new Error('corpo_muito_grande')); else chunks.push(c); });
+    req.on('data', (c) => { tamanho += c.length;
+      if (tamanho > 1_000_000) { reject(Object.assign(new Error('corpo_muito_grande'), { status: 413 })); req.destroy(); }
+      else chunks.push(c); });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
@@ -122,6 +128,7 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
       if (r.ok) evento('handoff_humano', { telefone: b.telefone, tenant_id: tid, motivo: b.motivo || 'cliente_pediu' }); return r; }),
   };
 
+  const pedidosPublicos = new Map(); // ip -> [timestamps] anti-spam do cardápio público
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
@@ -149,7 +156,16 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
         return res.end(url.searchParams.get('hub.challenge') || '');
       }
       if (req.method === 'POST' && caminho === '/webhooks/whatsapp') {
-        const corpo = JSON.parse((await lerCorpo(req)) || '{}');
+        const rawWa = await lerCorpo(req);
+        if (env.WHATSAPP_APP_SECRET) {
+          const esperado = 'sha256=' + crypto.createHmac('sha256', env.WHATSAPP_APP_SECRET).update(rawWa).digest('hex');
+          const recebido = String(req.headers['x-hub-signature-256'] || '');
+          const a = Buffer.from(recebido); const b = Buffer.from(esperado);
+          if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+            return responder(res, 401, { ok: false, erro: 'assinatura_invalida' });
+          }
+        }
+        const corpo = JSON.parse(rawWa || '{}');
         // Tenant: ?tenant_id= explícito, senão phone_number_id da Meta, senão exemplo.
         let perfil = null;
         const explicito = url.searchParams.get('tenant_id') || corpo.tenantId;
@@ -166,7 +182,8 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
         const catalogoTenant = await tenantsSvc.obterCatalogo(tid);
         const r = agenteTenant.processar_webhook_meta(corpo);
         for (const m of r.novas) {
-          agenteTenant.registrar_mensagem(m.telefone);
+          const flood = agenteTenant.registrar_mensagem(m.telefone);
+          if (flood.bloqueado) { m.creditos = { bloqueado: true, motivo: 'flood' }; continue; }
           const debito = await tenantsSvc.debitarCredito(tid);
           m.creditos = debito.ok ? { fonte: debito.fonte, saldo: debito.saldo }
             : { bloqueado: true, mensagem: debito.mensagem };
@@ -233,22 +250,32 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
         const perfil = await tenantsSvc.obterExistente(cardapioPagina[1]);
         const catalogo = perfil && await tenantsSvc.obterCatalogo(cardapioPagina[1]);
         if (!perfil || !catalogo) return responder(res, 404, { ok: false, erro: 'cardapio_nao_encontrado' });
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=30', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
         return res.end(paginaCardapio(perfil, catalogo));
       }
       const pedidoPublico = caminho.match(/^\/api\/cardapio\/([a-z0-9-_]+)\/pedido$/);
       if (req.method === 'POST' && pedidoPublico) {
+        const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || '?';
+        const agoraMs = Date.now();
+        const janela = (pedidosPublicos.get(ip) || []).filter((t) => agoraMs - t < 600_000);
+        if (janela.length >= 10) return responder(res, 429, { ok: false, erro: 'muitos_pedidos_tente_mais_tarde' });
+        janela.push(agoraMs); pedidosPublicos.set(ip, janela);
         const corpo = JSON.parse((await lerCorpo(req)) || '{}');
-        if (!corpo.telefone || !Array.isArray(corpo.itens) || !corpo.itens.length) {
-          return responder(res, 422, { ok: false, erro: 'telefone_e_itens_obrigatorios' });
+        const telefone = String(corpo.telefone || '').replace(/\D/g, '');
+        if (telefone.length < 10 || telefone.length > 13 || !Array.isArray(corpo.itens)
+          || !corpo.itens.length || corpo.itens.length > 50
+          || String(corpo.endereco || '').length > 300) {
+          return responder(res, 422, { ok: false, erro: 'dados_do_pedido_invalidos' });
         }
+        corpo.telefone = telefone;
         const rAgente = await agentePara(pedidoPublico[1]);
         if (!rAgente.ok) return responder(res, 404, rAgente);
+        rAgente.agente.limpar_carrinho(telefone); // checkout público nunca herda carrinho antigo
         for (const item of corpo.itens) {
-          const add = rAgente.agente.adicionar_ao_carrinho(corpo.telefone, item);
-          if (!add.ok) return responder(res, 422, add);
+          const add = rAgente.agente.adicionar_ao_carrinho(telefone, item);
+          if (!add.ok) { rAgente.agente.limpar_carrinho(telefone); return responder(res, 422, add); }
         }
-        const r = rAgente.agente.fechar_pedido(corpo.telefone, corpo);
+        const r = rAgente.agente.fechar_pedido(telefone, { ...corpo, taxaAConfirmar: true });
         if (r.ok) evento('pedido_criado', { pedidoId: r.pedido.id, tenant_id: pedidoPublico[1],
           totalCentavos: r.pedido.totalCentavos, telefone: corpo.telefone });
         return responder(res, r.ok ? 201 : 422, r);
@@ -258,7 +285,7 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
         // Não cria tenant para qualquer um: só restaurante já cadastrado.
         const perfil = await tenantsSvc.obterExistente(configPagina[1]);
         if (!perfil) return responder(res, 404, { ok: false, erro: 'tenant_invalido' });
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=30', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
         return res.end(paginaConfiguracoes(tenantsSvc.visaoPublica(perfil))); // sem créditos
       }
       const itemMatch = caminho.match(/^\/api\/tenant\/([a-z0-9-_]+)\/catalogo\/itens(?:\/([a-z0-9-_]+))?$/);
@@ -314,7 +341,7 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
       }
       return responder(res, 404, { ok: false, erro: 'rota_nao_encontrada' });
     } catch (e) {
-      return responder(res, 400, { ok: false, erro: 'requisicao_invalida', detalhe: e.message });
+      return responder(res, e.status || 400, { ok: false, erro: e.status === 413 ? 'corpo_muito_grande' : 'requisicao_invalida', ...(producao ? {} : { detalhe: e.message }) });
     }
   });
   return { server, agente: ag, persistencia: pers, tenants: tenantsSvc, agentes };
