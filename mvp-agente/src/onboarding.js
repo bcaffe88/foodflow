@@ -3,7 +3,7 @@
 // Nunca exibe chaves salvas nem credenciais: só indica se estão configuradas.
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-function paginaConfiguracoes(cfg) {
+function paginaConfiguracoes(cfg, { evolutionConfigurada = false } = {}) {
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
@@ -24,6 +24,10 @@ button:hover{filter:brightness(1.07)}
 ol{margin:8px 0;padding-left:20px}.estado{margin:12px 0 0;color:#52606d}
 .ok{color:#137333;font-weight:600}.aviso{color:#9a3412;font-weight:600}
 a{color:#a3162c}#msg{font-weight:600;min-height:1.4em}
+.qr-caixa{display:flex;flex-direction:column;align-items:center;gap:14px;padding:26px 18px;border:1px solid #ece7df;border-radius:20px;background:linear-gradient(180deg,#fffdf9,#faf6ee);text-align:center}
+.qr-caixa img{width:min(280px,80vw);aspect-ratio:1;border-radius:16px;box-shadow:0 18px 44px rgba(60,35,20,.16);background:#fff;padding:10px}
+.qr-estado{font-size:13px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:#c9a35c}
+.qr-estado.conectado{color:#137333}
 footer{color:#7a8794;font-size:13px;margin-top:24px;text-align:center}
 </style></head><body>
 <header><div class="marca">FoodFlow</div>
@@ -62,6 +66,19 @@ footer{color:#7a8794;font-size:13px;margin-top:24px;text-align:center}
 </section>
 
 <section>
+<h2>WhatsApp do restaurante — conectar por QR Code</h2>
+<p>Escaneie o código com o WhatsApp do restaurante (Aparelhos conectados → Conectar aparelho) e o agente passa a atender nesse número.</p>
+<div class="qr-caixa">
+<div class="qr-estado" id="qr-estado">${evolutionConfigurada ? 'Pronto para conectar' : 'Aguardando configuração da plataforma'}</div>
+<img id="qr-img" alt="QR Code para conectar o WhatsApp" hidden>
+<p class="estado" id="qr-aviso">${evolutionConfigurada
+  ? 'Informe o token de acesso do restaurante na seção Salvar e toque em Gerar QR Code.'
+  : 'A conexão por QR Code ainda não foi liberada pela plataforma FoodFlow. Assim que for ativada, o código aparece aqui — nenhuma ação sua é necessária agora.'}</p>
+${evolutionConfigurada ? '<button type="button" onclick="gerarQr()">Gerar QR Code</button>' : ''}
+</div>
+</section>
+
+<section>
 <h2>4. Cardápio</h2>
 <p>Itens cadastrados: <strong>${cfg.catalogoItens ?? 0}</strong>.</p>
 <label for="item-nome">Nome do item</label><input id="item-nome" placeholder="Ex.: Pizza Mussarela Grande">
@@ -79,6 +96,29 @@ footer{color:#7a8794;font-size:13px;margin-top:24px;text-align:center}
 </section>
 <footer>FoodFlow — atendimento e pedidos pelo WhatsApp</footer>
 <script>
+let qrTimer=null;
+function qrHeaders(){return {'x-tenant-token':document.getElementById('apikey').value};}
+async function gerarQr(){
+  const estado=document.getElementById('qr-estado'),img=document.getElementById('qr-img'),aviso=document.getElementById('qr-aviso');
+  estado.textContent='Gerando código…';
+  const r=await fetch('/api/tenant/${esc(cfg.tenantId)}/whatsapp-qr/conectar',{method:'POST',headers:qrHeaders()});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){estado.textContent='Não foi possível gerar';aviso.textContent=d.aviso||d.erro||'Confira o token de acesso do restaurante.';return;}
+  if(d.qrBase64){img.src=d.qrBase64;img.hidden=false;estado.textContent='Escaneie com o WhatsApp';aviso.textContent='O código expira em poucos minutos. Depois de escanear, esta tela confirma a conexão.';}
+  else{estado.textContent=d.estado==='conectado'?'Conectado':'Aguardando';aviso.textContent=d.aviso||'Verificando a conexão…';}
+  clearInterval(qrTimer);qrTimer=setInterval(verQrStatus,4000);verQrStatus();
+}
+async function verQrStatus(){
+  const r=await fetch('/api/tenant/${esc(cfg.tenantId)}/whatsapp-qr/status',{headers:qrHeaders()});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)return;
+  const estado=document.getElementById('qr-estado');
+  if(d.estado==='conectado'){estado.textContent='WhatsApp conectado';estado.classList.add('conectado');
+    document.getElementById('qr-img').hidden=true;
+    document.getElementById('qr-aviso').textContent='Pronto: o agente já atende neste número.';
+    clearInterval(qrTimer);}
+  else if(d.estado==='conectando'){estado.textContent='Conectando…';}
+}
 async function salvar(){
   const corpo={nome:document.getElementById('nome').value,tom:document.getElementById('tom').value,
     regras:document.getElementById('regras').value,horario:{abre:Number(document.getElementById('abre').value),fecha:Number(document.getElementById('fecha').value)}};

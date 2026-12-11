@@ -9,9 +9,14 @@ const { criarPersistencia } = require('./persistencia');
 const { criarTenants } = require('./tenants');
 const { paginaConfiguracoes } = require('./onboarding');
 const { paginaCardapio } = require('./cardapio-publico');
+const { criarEvolution, mensagensEvolution } = require('./evolution');
 
 function criarServidor({ agente, stripe, n8n = criarN8n(),
-  env = process.env, persistencia, tenants, fetchImpl, agora } = {}) {
+  env = process.env, persistencia, tenants, fetchImpl, agora, evolution } = {}) {
+  // WhatsApp por QR Code (Evolution API): só com variáveis configuradas.
+  const evolutionSvc = evolution || criarEvolution({ apiUrl: env.EVOLUTION_API_URL,
+    apiKey: env.EVOLUTION_API_KEY, fetchImpl, baseUrl: env.PUBLIC_BASE_URL,
+    webhookToken: env.EVOLUTION_WEBHOOK_TOKEN });
   // Stripe da PLATAFORMA (assinatura FoodFlow): só do ambiente.
   const stripePlataforma = stripe || criarStripe({ secretKey: env.STRIPE_SECRET_KEY,
     webhookSecret: env.STRIPE_WEBHOOK_SECRET, fetchImpl });
@@ -128,6 +133,20 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
       if (r.ok) evento('handoff_humano', { telefone: b.telefone, tenant_id: tid, motivo: b.motivo || 'cliente_pediu' }); return r; }),
   };
 
+  // Mensagem recebida (Meta ou Evolution/QR): anti-flood, crédito e evento ao agente.
+  async function processarMensagensRecebidas(tid, perfil, agenteTenant, novas) {
+    const catalogoTenant = await tenantsSvc.obterCatalogo(tid);
+    for (const m of novas) {
+      const flood = agenteTenant.registrar_mensagem(m.telefone);
+      if (flood.bloqueado) { m.creditos = { bloqueado: true, motivo: 'flood' }; continue; }
+      const debito = await tenantsSvc.debitarCredito(tid);
+      m.creditos = debito.ok ? { fonte: debito.fonte, saldo: debito.saldo }
+        : { bloqueado: true, mensagem: debito.mensagem };
+      if (debito.ok) evento('mensagem_recebida', { tenant_id: tid, telefone: m.telefone,
+        texto: m.texto, system_prompt: tenantsSvc.gerarPrompt(perfil, catalogoTenant) });
+    }
+  }
+
   const pedidosPublicos = new Map(); // ip -> [timestamps] anti-spam do cardápio público
   const server = http.createServer(async (req, res) => {
     try {
@@ -179,18 +198,30 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
         perfil = perfil || await tenantsSvc.obterExistente(tid);
         const rAgente = await agentePara(tid);
         const agenteTenant = rAgente.ok ? rAgente.agente : ag;
-        const catalogoTenant = await tenantsSvc.obterCatalogo(tid);
         const r = agenteTenant.processar_webhook_meta(corpo);
-        for (const m of r.novas) {
-          const flood = agenteTenant.registrar_mensagem(m.telefone);
-          if (flood.bloqueado) { m.creditos = { bloqueado: true, motivo: 'flood' }; continue; }
-          const debito = await tenantsSvc.debitarCredito(tid);
-          m.creditos = debito.ok ? { fonte: debito.fonte, saldo: debito.saldo }
-            : { bloqueado: true, mensagem: debito.mensagem };
-          if (debito.ok) evento('mensagem_recebida', { tenant_id: tid, telefone: m.telefone,
-            texto: m.texto, system_prompt: tenantsSvc.gerarPrompt(perfil, catalogoTenant) });
-        }
+        await processarMensagensRecebidas(tid, perfil, agenteTenant, r.novas);
         return responder(res, 200, { ...r, tenant_id: tid, restaurante: perfil?.nome });
+      }
+      // Webhook da Evolution API (WhatsApp conectado por QR Code do restaurante).
+      const evolutionHook = caminho.match(/^\/webhooks\/evolution\/([a-z0-9-_]+)$/);
+      if (req.method === 'POST' && evolutionHook) {
+        if (env.EVOLUTION_WEBHOOK_TOKEN
+          && req.headers['x-foodflow-webhook-token'] !== env.EVOLUTION_WEBHOOK_TOKEN) {
+          return responder(res, 401, { ok: false, erro: 'webhook_token_invalido' });
+        }
+        const tid = evolutionHook[1];
+        const perfil = await tenantsSvc.obterExistente(tid);
+        if (!perfil) return responder(res, 404, { ok: false, erro: 'tenant_invalido' });
+        const corpo = JSON.parse((await lerCorpo(req)) || '{}');
+        const rAgente = await agentePara(tid);
+        const agenteTenant = rAgente.ok ? rAgente.agente : ag;
+        const novas = []; let duplicadas = 0;
+        for (const m of mensagensEvolution(corpo)) {
+          const r = agenteTenant.processar_mensagem_externa(m);
+          novas.push(...r.novas); duplicadas += r.duplicadas;
+        }
+        await processarMensagensRecebidas(tid, perfil, agenteTenant, novas);
+        return responder(res, 200, { ok: true, novas, duplicadas, tenant_id: tid, restaurante: perfil.nome });
       }
       if (req.method === 'POST' && caminho === '/webhooks/stripe') {
         const raw = await lerCorpo(req);
@@ -286,7 +317,8 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
         const perfil = await tenantsSvc.obterExistente(configPagina[1]);
         if (!perfil) return responder(res, 404, { ok: false, erro: 'tenant_invalido' });
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=30', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
-        return res.end(paginaConfiguracoes(tenantsSvc.visaoPublica(perfil))); // sem créditos
+        return res.end(paginaConfiguracoes(tenantsSvc.visaoPublica(perfil),
+          { evolutionConfigurada: evolutionSvc.configurado })); // sem créditos
       }
       const itemMatch = caminho.match(/^\/api\/tenant\/([a-z0-9-_]+)\/catalogo\/itens(?:\/([a-z0-9-_]+))?$/);
       if (itemMatch && (req.method === 'POST' || req.method === 'DELETE')) {
@@ -298,6 +330,15 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
           : await tenantsSvc.adicionarItem(tid, JSON.parse((await lerCorpo(req)) || '{}'));
         if (r.ok && agentes.has(tid)) agentes.get(tid).atualizarCatalogo(r.catalogo);
         return responder(res, r.ok ? 200 : 422, r);
+      }
+      // WhatsApp por QR Code do restaurante (token do tenant ou plataforma).
+      const qrMatch = caminho.match(/^\/api\/tenant\/([a-z0-9-_]+)\/whatsapp-qr\/(status|conectar)$/);
+      if (qrMatch && (req.method === 'GET' || req.method === 'POST')) {
+        const [, tid, acao] = qrMatch;
+        if (!(await tenantsSvc.obterExistente(tid))) return responder(res, 404, { ok: false, erro: 'tenant_invalido' });
+        if (!(await autorizadoTenant(req, tid))) return responder(res, 401, { ok: false, erro: 'token_invalido' });
+        const r = acao === 'status' ? await evolutionSvc.estado(tid) : await evolutionSvc.conectar(tid);
+        return responder(res, 200, r); // pendente de configuração também é 200 com aviso claro
       }
       const tenantMatch = caminho.match(/^\/api\/tenant\/([a-z0-9-_]+)\/(configuracoes|prompt|creditos|creditos\/recarregar|creditos\/debitar|catalogo|token\/rotacionar)$/);
       if (tenantMatch) {
@@ -344,7 +385,7 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
       return responder(res, e.status || 400, { ok: false, erro: e.status === 413 ? 'corpo_muito_grande' : 'requisicao_invalida', ...(producao ? {} : { detalhe: e.message }) });
     }
   });
-  return { server, agente: ag, persistencia: pers, tenants: tenantsSvc, agentes };
+  return { server, agente: ag, persistencia: pers, tenants: tenantsSvc, agentes, evolution: evolutionSvc };
 }
 
 if (require.main === module) {

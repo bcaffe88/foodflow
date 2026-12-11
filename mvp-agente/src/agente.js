@@ -291,11 +291,19 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
     return { ok: true, novas, duplicadas };
   }
 
+  // Mensagem vinda de outro canal (Evolution/QR): mesma idempotência do Meta.
+  function processar_mensagem_externa({ id, telefone, texto, tipo = 'text', timestamp = null } = {}) {
+    if (id && mensagensVistas.has(id)) return { ok: true, novas: [], duplicadas: 1 };
+    if (id) { mensagensVistas.add(id);
+      persistir(() => persistencia.registrarMensagemVista(tenantId(), id)); }
+    return { ok: true, novas: [{ id, telefone, tipo, texto, timestamp }], duplicadas: 0 };
+  }
+
   return {
     listar_categoria, buscar_item, adicionar_ao_carrinho, remover_item, limpar_carrinho,
     resumo_pedido, calcular_entrega, fechar_pedido, gerar_pix,
     confirmar_pagamento, avancar_status, consultar_status, chamar_humano,
-    registrar_mensagem, dentroDoHorario, processar_webhook_meta, preparar, flushPersistencia,
+    registrar_mensagem, dentroDoHorario, processar_webhook_meta, processar_mensagem_externa, preparar, flushPersistencia,
     atualizarCatalogo(novo) { if (novo) catalogo = novo; },
     get catalogoAtual() { return catalogo; },
     get persistenciaModo() { return persistenciaIndisponivel ? 'memoria-fallback' : (persistencia ? persistencia.modo : 'memoria'); },
