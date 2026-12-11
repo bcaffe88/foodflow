@@ -321,13 +321,14 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
           { evolutionConfigurada: evolutionSvc.configurado })); // sem créditos
       }
       const itemMatch = caminho.match(/^\/api\/tenant\/([a-z0-9-_]+)\/catalogo\/itens(?:\/([a-z0-9-_]+))?$/);
-      if (itemMatch && (req.method === 'POST' || req.method === 'DELETE')) {
+      if (itemMatch && ['POST','PUT','DELETE'].includes(req.method)) {
         const [, tid, itemId] = itemMatch;
         if (!(await tenantsSvc.obterExistente(tid))) return responder(res, 404, { ok: false, erro: 'tenant_invalido' });
         if (!(await autorizadoTenant(req, tid))) return responder(res, 401, { ok: false, erro: 'token_invalido' });
+        const corpoItem = req.method === 'DELETE' ? null : JSON.parse((await lerCorpo(req)) || '{}');
         const r = req.method === 'DELETE'
           ? await tenantsSvc.removerItem(tid, itemId)
-          : await tenantsSvc.adicionarItem(tid, JSON.parse((await lerCorpo(req)) || '{}'));
+          : await tenantsSvc.adicionarItem(tid, itemId ? { ...corpoItem, id: itemId } : corpoItem);
         if (r.ok && agentes.has(tid)) agentes.get(tid).atualizarCatalogo(r.catalogo);
         return responder(res, r.ok ? 200 : 422, r);
       }
@@ -339,6 +340,15 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
         if (!(await autorizadoTenant(req, tid))) return responder(res, 401, { ok: false, erro: 'token_invalido' });
         const r = acao === 'status' ? await evolutionSvc.estado(tid) : await evolutionSvc.conectar(tid);
         return responder(res, 200, r); // pendente de configuração também é 200 com aviso claro
+      }
+      const importarMatch = caminho.match(/^\/api\/tenant\/([a-z0-9-_]+)\/catalogo\/importar$/);
+      if (importarMatch && req.method === 'POST') {
+        const tid = importarMatch[1];
+        if (!(await tenantsSvc.obterExistente(tid))) return responder(res, 404, { ok: false, erro: 'tenant_invalido' });
+        if (!(await autorizadoTenant(req, tid))) return responder(res, 401, { ok: false, erro: 'token_invalido' });
+        const r = await tenantsSvc.importarCatalogo(tid, JSON.parse((await lerCorpo(req)) || '{}'));
+        if (r.ok && agentes.has(tid)) agentes.get(tid).atualizarCatalogo(r.catalogo);
+        return responder(res, r.ok ? 200 : 422, r);
       }
       const tenantMatch = caminho.match(/^\/api\/tenant\/([a-z0-9-_]+)\/(configuracoes|prompt|creditos|creditos\/recarregar|creditos\/debitar|catalogo|token\/rotacionar)$/);
       if (tenantMatch) {

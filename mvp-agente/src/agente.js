@@ -112,17 +112,26 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
     if (!categoria) return { ok: false, erro: 'categoria_nao_encontrada' };
     return {
       ok: true, categoria: categoria.nome,
-      itens: catalogo.itens.filter((i) => i.categoriaId === categoriaId).map((i) => ({
-        id: i.id, nome: i.nome, descricao: i.descricao, disponivel: i.disponivel,
+      itens: catalogo.itens.filter((i) => i.categoriaId === categoriaId)
+        .sort((a, b) => ((b.destaque ? 1 : 0) - (a.destaque ? 1 : 0)) || ((a.ordem || 0) - (b.ordem || 0)))
+        .map((i) => ({
+        id: i.id, nome: i.nome, descricao: i.descricao, disponivel: i.disponivel, destaque: !!i.destaque,
+        ...(i.serve ? { serve: i.serve } : {}),
         tamanhos: i.tamanhos.map((t) => ({ id: t.id, nome: t.nome, preco: brl(t.precoCentavos) })),
-        adicionais: i.adicionais.map((a) => ({ id: a.id, nome: a.nome, preco: brl(a.precoCentavos) })),
+        adicionais: (i.adicionais || []).filter((a) => a.disponivel !== false)
+          .map((a) => ({ id: a.id, nome: a.nome, preco: brl(a.precoCentavos) })),
+        gruposOpcoes: (i.gruposOpcoes || []).map((g) => ({ id: g.id, nome: g.nome, min: g.min || 0,
+          max: g.max ?? 99, ...(g.maxPorTamanho ? { maxPorTamanho: g.maxPorTamanho } : {}),
+          opcoes: g.opcoes.filter((o) => o.disponivel !== false).map((o) => ({ id: o.id, nome: o.nome,
+            ...(o.precosPorTamanho ? { precosPorTamanho: Object.fromEntries(Object.entries(o.precosPorTamanho).map(([k, v]) => [k, brl(v)])) }
+              : { preco: brl(o.precoCentavos || 0) }) })) })),
       })),
     };
   }
   function buscar_item(termo) {
     const t = normalizar(termo);
-    const achados = catalogo.itens.filter((i) => normalizar(i.nome).includes(t) || normalizar(i.descricao).includes(t));
-    return { ok: true, itens: achados.slice(0, 20).map((i) => ({ id: i.id, nome: i.nome, disponivel: i.disponivel })) };
+    const achados = catalogo.itens.filter((i) => normalizar(i.nome).includes(t) || normalizar(i.descricao).includes(t) || (i.tags || []).some((tag) => normalizar(tag).includes(t)) || normalizar(catalogo.categorias.find((c) => c.id === i.categoriaId)?.nome).includes(t));
+    return { ok: true, itens: achados.slice(0, 20).map((i) => ({ id: i.id, nome: i.nome, categoriaId: i.categoriaId, disponivel: i.disponivel, destaque: !!i.destaque })) };
   }
   function adicionar_ao_carrinho(telefone, { itemId, tamanhoId, adicionais = [], quantidade = 1, opcoes = {} } = {}) {
     const item = itemPorId(itemId);
@@ -130,14 +139,15 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
     if (!item.disponivel) return { ok: false, erro: 'item_indisponivel', nome: item.nome };
     const tamanho = item.tamanhos.find((t) => t.id === tamanhoId) || (item.tamanhos.length === 1 ? item.tamanhos[0] : null);
     if (!tamanho) return { ok: false, erro: 'tamanho_invalido', tamanhos: item.tamanhos.map((t) => t.id) };
+    adicionais = [...new Set(adicionais)];
     for (const adId of adicionais) {
-      if (!item.adicionais.some((a) => a.id === adId)) return { ok: false, erro: 'adicional_invalido', adicional: adId };
+      if (!(item.adicionais || []).some((a) => a.id === adId && a.disponivel !== false)) return { ok: false, erro: 'adicional_invalido', adicional: adId };
     }
     for (const grupo of item.gruposOpcoes || []) {
-      const sel = opcoes[grupo.id] || [];
+      const sel = [...new Set(opcoes[grupo.id] || [])]; opcoes[grupo.id] = sel;
       const max = grupo.maxPorTamanho?.[tamanho.id] ?? grupo.max ?? 99;
       if (!Array.isArray(sel) || sel.length < (grupo.min || 0) || sel.length > max
-        || sel.some((id) => !grupo.opcoes.some((o) => o.id === id
+        || sel.some((id) => !grupo.opcoes.some((o) => o.id === id && o.disponivel !== false
           && (o.precosPorTamanho ? o.precosPorTamanho[tamanho.id] !== undefined : true)))) {
         return { ok: false, erro: 'opcoes_invalidas', grupo: grupo.id, min: grupo.min || 0, max };
       }
@@ -147,7 +157,7 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
     const existente = carrinho.itens.find((l) => l.itemId === itemId && l.tamanhoId === tamanho.id
       && JSON.stringify([...l.adicionais].sort()) === JSON.stringify([...adicionais].sort())
       && JSON.stringify(l.opcoes || {}) === JSON.stringify(opcoes));
-    if (existente) existente.quantidade += quantidade;
+    if (existente) { if (existente.quantidade + quantidade > 50) return { ok: false, erro: 'quantidade_invalida' }; existente.quantidade += quantidade; }
     else carrinho.itens.push({ itemId, tamanhoId: tamanho.id, adicionais: [...adicionais], opcoes, quantidade });
     persistirCarrinho(telefone);
     return { ok: true, resumo: resumo_pedido(telefone) };

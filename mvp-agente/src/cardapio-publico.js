@@ -74,7 +74,7 @@ section.cat .sub{color:var(--muted);font-size:14px;margin:0 0 18px}
 .field{width:100%;border:1.5px solid var(--line);border-radius:14px;padding:15px 16px;font:inherit;margin-top:12px;background:#fff}
 .field:focus{outline:2px solid rgba(200,16,46,.35);border-color:var(--red)}
 .msg{padding:0 26px 18px;color:var(--red2);font-weight:600}.msg:empty{display:none}
-footer{text-align:center;color:var(--muted);font-size:13px;padding:0 20px 40px}
+.badge-destaque{display:inline-block;background:linear-gradient(135deg,#c9a35c,#a9823f);color:#fff;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;border-radius:999px;padding:4px 10px;margin-bottom:8px}.esgotado{opacity:.55}.esgotado .plus{background:#b9b0a1;box-shadow:none}.meta{color:var(--muted);font-size:13px;margin:-8px 0 14px}.busca{max-width:1180px;margin:18px auto 0;padding:0 20px}.busca input{width:100%;border:1.5px solid var(--line);border-radius:999px;padding:15px 22px;font:inherit;background:#fff;box-shadow:0 6px 20px rgba(60,35,20,.06)}footer{text-align:center;color:var(--muted);font-size:13px;padding:0 20px 40px}
 </style></head><body>
 <header class="top"><div class="top-in">
 <div class="brand">${nome}<small>Cardápio online</small></div>
@@ -84,6 +84,7 @@ footer{text-align:center;color:var(--muted);font-size:13px;padding:0 20px 40px}
 <div class="kicker">${esc(catalogo.cidade || '')}</div>
 <h1>${nome}</h1><p>${[catalogo.avaliacao?'Avaliação '+String(catalogo.avaliacao).replace('.',',')+' no iFood':'',catalogo.pedidoMinimoCentavos?'Pedido mínimo R$ '+(catalogo.pedidoMinimoCentavos/100).toFixed(2).replace('.',','):'',catalogo.abreTexto||''].filter(Boolean).join(' · ')}</p>
 </div></div>
+<div class="busca"><input id="busca" type="search" placeholder="Buscar no cardápio" oninput="render(this.value)"></div>
 <nav class="tabs"><div class="tabs-in" id="tabs"></div></nav>
 <main id="app"></main>
 <footer>${nome}${catalogo.cidade?' · '+esc(catalogo.cidade):''}</footer>
@@ -99,24 +100,32 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 function precoOpcao(o,tamId){return o.precosPorTamanho?.[tamId]??o.precoCentavos??0}
 function precoItem(item,tamId,sel){const t=item.tamanhos.find(x=>x.id===tamId);let total=t?t.precoCentavos:0;
  for(const g of item.gruposOpcoes||[]){const ops=(sel[g.id]||[]).map(id=>g.opcoes.find(o=>o.id===id)).filter(Boolean);
-  total+=g.regra==='fracionado'&&ops.length?Math.round(ops.reduce((s,o)=>s+precoOpcao(o,tamId),0)/ops.length):ops.reduce((s,o)=>s+precoOpcao(o,tamId),0);}return total;}
-function precoMin(item){return Math.min(...item.tamanhos.map(t=>precoItem(item,t.id,{})))}
-function render(){
- $('tabs').innerHTML=CAT.categorias.map((c,i)=>'<button class="tab'+(i===0?' on':'')+'" onclick="irPara(\\''+c.id+'\\',this)">'+esc(c.nome)+'</button>').join('');
- $('app').innerHTML=CAT.categorias.map(c=>{const itens=CAT.itens.filter(i=>i.categoriaId===c.id&&i.disponivel);
-  if(!itens.length)return '';
-  return '<section class="cat" id="cat-'+c.id+'"><h2>'+esc(c.nome)+'</h2><p class="sub">Toque em um item para montar e adicionar</p><div class="grid">'+
-  itens.map(i=>'<article class="card" onclick="abrirItem(\\''+i.id+'\\')">'+
-   (i.imagem?'<div class="ph"><img loading="lazy" src="'+esc(i.imagem)+'" alt="'+esc(i.nome)+'"></div>':'')+
-   '<div class="bd"><h3>'+esc(i.nome)+'</h3>'+(i.descricao?'<p>'+esc(i.descricao)+'</p>':'')+
-   '<div class="ft"><div><div class="from">A partir de</div><div class="price">'+brl(precoMin(i))+'</div></div>'+
-   '<button class="plus" aria-label="Adicionar '+esc(i.nome)+'">+</button></div></div></article>').join('')+'</div></section>';}).join('');
+  total+=g.regra==='fracionado'&&ops.length?Math.round(ops.reduce((s,o)=>s+precoOpcao(o,tamId),0)/ops.length):ops.reduce((s,o)=>s+precoOpcao(o,tamId),0);}
+ for(const id of sel.__adicionais||[]){const a=(item.adicionais||[]).find(x=>x.id===id);if(a)total+=a.precoCentavos;}return total;}
+function precoMin(item){return Math.min(...item.tamanhos.filter(t=>t.disponivel!==false).map(t=>{let total=t.precoCentavos;
+ for(const g of item.gruposOpcoes||[]){if(!(g.min>0))continue;const precos=g.opcoes.filter(o=>o.disponivel!==false).map(o=>precoOpcao(o,t.id)).sort((a,b)=>a-b);
+  total+=g.regra==='fracionado'?Math.round(precos.slice(0,g.min).reduce((s,v)=>s+v,0)/Math.max(1,g.min)):precos.slice(0,g.min).reduce((s,v)=>s+v,0);}return total;}))}
+function variaPreco(item){const ps=item.tamanhos.map(t=>t.precoCentavos);return Math.max(...ps)!==Math.min(...ps)||(item.gruposOpcoes||[]).some(g=>g.min>0)}
+function render(busca=''){const termo=busca.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+ const cats=[...CAT.categorias].filter(c=>c.ativa!==false).sort((a,b)=>(a.ordem||0)-(b.ordem||0))
+  .map(c=>({...c,itens:CAT.itens.filter(i=>i.categoriaId===c.id&&(!termo||(i.nome+' '+(i.descricao||'')+' '+(i.tags||[]).join(' ')).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().includes(termo)))
+   .sort((a,b)=>((b.destaque?1:0)-(a.destaque?1:0))||((a.ordem||0)-(b.ordem||0)))}))
+  .filter(c=>c.itens.length);
+ $('tabs').innerHTML=cats.map((c,i)=>'<button class="tab'+(i===0?' on':'')+'" onclick="irPara(\''+c.id+'\',this)">'+esc(c.nome)+'</button>').join('');
+ $('app').innerHTML=cats.length?cats.map(c=>'<section class="cat" id="cat-'+c.id+'"><h2>'+esc(c.nome)+'</h2>'+(c.descricao?'<p class="sub">'+esc(c.descricao)+'</p>':'')+'<div class="grid">'+
+  c.itens.map(i=>{const disp=i.disponivel!==false;const meta=[i.serve?'Serve '+i.serve:'',i.tempoPreparoMin?i.tempoPreparoMin+' min':''].filter(Boolean).join(' · ');
+   return '<article class="card'+(disp?'':' esgotado')+'" '+(disp?'onclick="abrirItem(\''+i.id+'\')"':'')+'>'+
+   (i.imagem?'<div class="ph"><img loading="lazy" src="'+esc(i.imagem)+'" alt="'+esc(i.nome)+'" onerror="this.parentElement.remove()"></div>':'')+
+   '<div class="bd">'+(i.destaque?'<span class="badge-destaque">Destaque da casa</span>':'')+'<h3>'+esc(i.nome)+'</h3>'+(i.descricao?'<p>'+esc(i.descricao)+'</p>':'')+(meta?'<div class="meta">'+esc(meta)+'</div>':'')+
+   '<div class="ft"><div>'+(variaPreco(i)?'<div class="from">A partir de</div>':'')+'<div class="price">'+brl(precoMin(i))+'</div></div>'+
+   (disp?'<button class="plus" aria-label="Adicionar '+esc(i.nome)+'">+</button>':'<span class="from">Esgotado</span>')+'</div></div></article>';}).join('')+'</div></section>').join('')
+  :'<section class="cat"><p class="sub">Nenhum item encontrado para essa busca.</p></section>';
 }
 function irPara(id,el){document.querySelectorAll('.tab').forEach(t=>t.classList.remove('on'));el.classList.add('on');
  document.getElementById('cat-'+id)?.scrollIntoView({behavior:'smooth',block:'start'});}
 function abrirItem(id){const item=CAT.itens.find(i=>i.id===id);if(!item)return;
  atual={item,tamId:item.tamanhos[0].id,sel:{},qtd:1};
- for(const g of item.gruposOpcoes||[])atual.sel[g.id]=[];
+ for(const g of item.gruposOpcoes||[])atual.sel[g.id]=[];atual.sel.__adicionais=[];
  desenharFolha();$('scrim').classList.add('open');$('sheet').classList.add('open');document.body.style.overflow='hidden';}
 function maxGrupo(g){return g.maxPorTamanho?.[atual.tamId]??g.max??99}
 function valido(){return (atual.item.gruposOpcoes||[]).every(g=>{const n=(atual.sel[g.id]||[]).length;return n>=(g.min||0)&&n<=maxGrupo(g);});}
@@ -126,12 +135,15 @@ function desenharFolha(){const {item}=atual;
  const grupos=(item.gruposOpcoes||[]).map(g=>{const max=maxGrupo(g);const n=(atual.sel[g.id]||[]).length;
   const hint=(g.min?'Obrigatório · ':'')+(max===1?'Escolha 1 opção':'Escolha até '+max+' · '+n+' de '+max+' selecionado'+(n===1?'':'s'));
   return '<div class="grp"><h4>'+esc(g.nome)+'</h4><p class="hint">'+hint+'</p><div class="opts'+(g.opcoes.length>8?' cols':'')+'">'+
-  g.opcoes.map(o=>{const p=precoOpcao(o,atual.tamId);const sel=(atual.sel[g.id]||[]).includes(o.id);
+  g.opcoes.filter(o=>o.disponivel!==false).map(o=>{const p=precoOpcao(o,atual.tamId);const sel=(atual.sel[g.id]||[]).includes(o.id);
    const rotulo=g.regra==='fracionado'&&p?brl(p):(p?'+ '+brl(p):'');
    return '<button class="opt'+(sel?' sel':'')+'" onclick="toggleOpcao(\\''+g.id+'\\',\\''+o.id+'\\')"><span><span class="nm">'+esc(o.nome)+'</span>'+(o.descricao?'<span class="ds">'+esc(o.descricao)+'</span>':'')+'</span>'+(rotulo?'<span class="pr">'+rotulo+'</span>':'')+'<span class="dot"></span></button>';}).join('')+'</div></div>';}).join('');
+ const adicionais=(item.adicionais||[]).filter(a=>a.disponivel!==false).length?'<div class="grp"><h4>Adicionais</h4><p class="hint">Opcional</p><div class="opts">'+
+  item.adicionais.filter(a=>a.disponivel!==false).map(a=>{const sel=(atual.sel.__adicionais||[]).includes(a.id);
+   return '<button class="opt'+(sel?' sel':'')+'" onclick="toggleAdicional(\''+a.id+'\')"><span><span class="nm">'+esc(a.nome)+'</span>'+(a.descricao?'<span class="ds">'+esc(a.descricao)+'</span>':'')+'</span>'+(a.precoCentavos?'<span class="pr">+ '+brl(a.precoCentavos)+'</span>':'')+'<span class="dot"></span></button>';}).join('')+'</div></div>':'';
  const total=precoItem(item,atual.tamId,atual.sel)*atual.qtd;
  $('sheet').innerHTML='<div class="grab"></div><div class="sheet-hd"><div><h3>'+esc(item.nome)+'</h3>'+(item.descricao?'<p>'+esc(item.descricao)+'</p>':'')+'</div><button class="x" onclick="fecharFolhas()" aria-label="Fechar">✕</button></div>'+
- '<div class="sheet-bd">'+tamanhos+grupos+'</div>'+
+ '<div class="sheet-bd">'+tamanhos+grupos+adicionais+'</div>'+
  '<div class="sheet-ft"><div class="qty"><button onclick="setQtd(-1)">−</button><b>'+atual.qtd+'</b><button onclick="setQtd(1)">+</button></div>'+
  '<button class="cta" '+(valido()?'':'disabled')+' onclick="adicionar()"><span>Adicionar</span><span>'+brl(total)+'</span></button></div>';}
 function setTam(id){atual.tamId=id;
@@ -142,13 +154,15 @@ function toggleOpcao(gid,oid){const g=atual.item.gruposOpcoes.find(x=>x.id===gid
  else if(max===1)sel=[oid];
  else if(sel.length<max)sel=[...sel,oid];
  atual.sel[gid]=sel;desenharFolha();}
+function toggleAdicional(id){let sel=atual.sel.__adicionais||[];atual.sel.__adicionais=sel.includes(id)?sel.filter(x=>x!==id):[...sel,id];desenharFolha();}
 function setQtd(d){atual.qtd=Math.max(1,Math.min(20,atual.qtd+d));desenharFolha();}
 function nomesOpcoes(item,sel){const out=[];
  for(const g of item.gruposOpcoes||[]){const nomes=(sel[g.id]||[]).map(id=>g.opcoes.find(o=>o.id===id)?.nome).filter(Boolean);
-  if(nomes.length)out.push(g.nome+': '+nomes.join(', '));}return out;}
+  if(nomes.length)out.push(g.nome+': '+nomes.join(', '));}const ads=(sel.__adicionais||[]).map(id=>(item.adicionais||[]).find(a=>a.id===id)?.nome).filter(Boolean);if(ads.length)out.push('Adicionais: '+ads.join(', '));return out;}
 function adicionar(){if(!valido())return;const {item}=atual;
  const tam=item.tamanhos.find(t=>t.id===atual.tamId);
- cart.push({itemId:item.id,tamanhoId:atual.tamId,opcoes:JSON.parse(JSON.stringify(atual.sel)),quantidade:atual.qtd,
+ const opcoesLimpo=JSON.parse(JSON.stringify(atual.sel));const adicionaisSel=opcoesLimpo.__adicionais||[];delete opcoesLimpo.__adicionais;
+ cart.push({itemId:item.id,tamanhoId:atual.tamId,adicionais:adicionaisSel,opcoes:opcoesLimpo,quantidade:atual.qtd,
   nome:item.nome+(item.tamanhos.length>1?' · '+tam.nome:''),detalhe:nomesOpcoes(item,atual.sel).join(' · '),
   preco:precoItem(item,atual.tamId,atual.sel)});
  fecharFolhas();atualizarBarra();}

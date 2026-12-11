@@ -1,9 +1,13 @@
 'use strict';
-// Cardápio Wilson (preços iFood importados) com grupos de opções estilo iFood/repo Card-pio-Wilson-.
-module.exports={catalogoWilson:{
+// Cardápio Wilson Pizzas Forno a Lenha — preços, nomes, descrições e fotos reais extraídos do iFood (Ouricuri-PE).
+// Grupos de opções no modelo do cardápio próprio da Wilson (tamanhos, sabores fracionados, massa, borda).
+module.exports = { catalogoWilson: {
  "tenantId": "wilson-pizza",
  "nome": "Wilson Pizzas Forno a Lenha",
- "cidade": "Ouricuri-PE", "avaliacao": 4.8, "pedidoMinimoCentavos": 1500, "abreTexto": "Abre às 18h",
+ "cidade": "Ouricuri-PE",
+ "avaliacao": 4.8,
+ "pedidoMinimoCentavos": 1500,
+ "abreTexto": "Abre às 18h",
  "horario": {
   "abre": 18,
   "fecha": 23
@@ -11,31 +15,38 @@ module.exports={catalogoWilson:{
  "categorias": [
   {
    "id": "massas-tradicionais",
-   "nome": "Massas Tradicionais"
+   "nome": "Massas Tradicionais",
+   "ordem": 0
   },
   {
    "id": "pizzas",
-   "nome": "Pizzas"
+   "nome": "Pizzas",
+   "ordem": 1
   },
   {
    "id": "lasanhas",
-   "nome": "Lasanhas"
+   "nome": "Lasanhas",
+   "ordem": 2
   },
   {
    "id": "petiscos",
-   "nome": "Petiscos"
+   "nome": "Petiscos",
+   "ordem": 3
   },
   {
    "id": "refrigerantes",
-   "nome": "Refrigerantes"
+   "nome": "Refrigerantes",
+   "ordem": 4
   },
   {
    "id": "outros",
-   "nome": "Outros"
+   "nome": "Outros",
+   "ordem": 5
   },
   {
    "id": "sucos",
-   "nome": "Sucos"
+   "nome": "Sucos",
+   "ordem": 6
   }
  ],
  "itens": [
@@ -43,7 +54,7 @@ module.exports={catalogoWilson:{
    "id": "massas-tradicionais-espaguete",
    "categoriaId": "massas-tradicionais",
    "nome": "Espaguete",
-   "descricao": "",
+   "descricao": "Serve 1 pessoa",
    "disponivel": true,
    "tamanhos": [
     {
@@ -53,13 +64,15 @@ module.exports={catalogoWilson:{
     }
    ],
    "adicionais": [],
-   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112011902_30B1_i.jpg"
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112011902_30B1_i.jpg",
+   "ordem": 0,
+   "serve": "1 pessoa"
   },
   {
    "id": "massas-tradicionais-parafuso",
    "categoriaId": "massas-tradicionais",
    "nome": "Parafuso",
-   "descricao": "",
+   "descricao": "Serve 1 pessoa",
    "disponivel": true,
    "tamanhos": [
     {
@@ -69,13 +82,15 @@ module.exports={catalogoWilson:{
     }
    ],
    "adicionais": [],
-   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112011903_1VTF_i.jpg"
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112011903_1VTF_i.jpg",
+   "ordem": 1,
+   "serve": "1 pessoa"
   },
   {
    "id": "massas-tradicionais-penne",
    "categoriaId": "massas-tradicionais",
    "nome": "Penne",
-   "descricao": "",
+   "descricao": "Serve 1 pessoa",
    "disponivel": true,
    "tamanhos": [
     {
@@ -85,13 +100,15 @@ module.exports={catalogoWilson:{
     }
    ],
    "adicionais": [],
-   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112011905_1OWI_i.jpg"
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112011905_1OWI_i.jpg",
+   "ordem": 2,
+   "serve": "1 pessoa"
   },
   {
    "id": "massas-tradicionais-talharim",
    "categoriaId": "massas-tradicionais",
    "nome": "Talharim",
-   "descricao": "",
+   "descricao": "Serve 1 pessoa",
    "disponivel": true,
    "tamanhos": [
     {
@@ -101,7 +118,9 @@ module.exports={catalogoWilson:{
     }
    ],
    "adicionais": [],
-   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112011904_7SE1_i.jpg"
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112011904_7SE1_i.jpg",
+   "ordem": 3,
+   "serve": "1 pessoa"
   },
   {
    "id": "monte-sua-pizza",
@@ -689,13 +708,15 @@ module.exports={catalogoWilson:{
       }
      ]
     }
-   ]
+   ],
+   "ordem": 4,
+   "destaque": true
   },
   {
    "id": "lasanhas-presunto-e-queijo",
    "categoriaId": "lasanhas",
-   "nome": "presunto e queijo",
-   "descricao": "",
+   "nome": "Lasanha presunto e queijo",
+   "descricao": "Massa caseira e serve uma pessoa",
    "disponivel": true,
    "tamanhos": [
     {
@@ -704,13 +725,16 @@ module.exports={catalogoWilson:{
      "precoCentavos": 3500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 5,
+   "serve": "1 pessoa",
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/6a70a788-dc77-4f51-b76d-d5e72962ba9c/202307060137_I4F3_i.jpg"
   },
   {
    "id": "lasanhas-quatro-queijos",
    "categoriaId": "lasanhas",
-   "nome": "Quatro Queijos",
-   "descricao": "",
+   "nome": "Lasanha Quatro Queijos",
+   "descricao": "Massa caseira e serve uma pessoa",
    "disponivel": true,
    "tamanhos": [
     {
@@ -719,13 +743,16 @@ module.exports={catalogoWilson:{
      "precoCentavos": 3500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 6,
+   "serve": "1 pessoa",
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/6a70a788-dc77-4f51-b76d-d5e72962ba9c/202307060138_OC5Q_i.jpg"
   },
   {
    "id": "lasanhas-frango-molho-branco",
    "categoriaId": "lasanhas",
-   "nome": "frango molho branco",
-   "descricao": "",
+   "nome": "Lasanha de frango com molho branco",
+   "descricao": "Massa caseira e serve uma pessoa",
    "disponivel": true,
    "tamanhos": [
     {
@@ -734,13 +761,16 @@ module.exports={catalogoWilson:{
      "precoCentavos": 3500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 7,
+   "serve": "1 pessoa",
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/6a70a788-dc77-4f51-b76d-d5e72962ba9c/202307060139_61DH_i.jpg"
   },
   {
    "id": "lasanhas-carne-de-sol",
    "categoriaId": "lasanhas",
-   "nome": "carne de sol",
-   "descricao": "",
+   "nome": "Lasanha de carne de sol",
+   "descricao": "Massa caseira e serve uma pessoa",
    "disponivel": true,
    "tamanhos": [
     {
@@ -749,13 +779,16 @@ module.exports={catalogoWilson:{
      "precoCentavos": 3500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 8,
+   "serve": "1 pessoa",
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/6a70a788-dc77-4f51-b76d-d5e72962ba9c/202307060139_175R_i.jpg"
   },
   {
    "id": "petiscos-arroz",
    "categoriaId": "petiscos",
    "nome": "Arroz",
-   "descricao": "",
+   "descricao": "Serve 1 pessoa",
    "disponivel": true,
    "tamanhos": [
     {
@@ -764,13 +797,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 700
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 9,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/6a70a788-dc77-4f51-b76d-d5e72962ba9c/202403191541_M1NH_i.jpg"
   },
   {
    "id": "petiscos-frango-a-passarinho",
    "categoriaId": "petiscos",
    "nome": "Frango a passarinho",
-   "descricao": "",
+   "descricao": "Acompanha fritas e salada",
    "disponivel": true,
    "tamanhos": [
     {
@@ -779,12 +814,14 @@ module.exports={catalogoWilson:{
      "precoCentavos": 3500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 10,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/6a70a788-dc77-4f51-b76d-d5e72962ba9c/202403191542_4250_i.jpg"
   },
   {
    "id": "petiscos-batata-frita-bacon-cheddar",
    "categoriaId": "petiscos",
-   "nome": "Batata frita bacon cheddar",
+   "nome": "Batata frita com bacon e cheddar",
    "descricao": "",
    "disponivel": true,
    "tamanhos": [
@@ -794,7 +831,9 @@ module.exports={catalogoWilson:{
      "precoCentavos": 3000
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 11,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/6a70a788-dc77-4f51-b76d-d5e72962ba9c/202403191544_GPE8_i.jpg"
   },
   {
    "id": "petiscos-batata-frita",
@@ -809,13 +848,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 1800
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 12,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/6a70a788-dc77-4f51-b76d-d5e72962ba9c/202403191547_5GBQ_i.jpg"
   },
   {
    "id": "petiscos-camarao-alho-e-oleo-400g",
    "categoriaId": "petiscos",
    "nome": "Camarão alho e óleo 400g",
-   "descricao": "",
+   "descricao": "Serve 2 pessoas",
    "disponivel": true,
    "tamanhos": [
     {
@@ -824,13 +865,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 4700
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 13,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/6a70a788-dc77-4f51-b76d-d5e72962ba9c/202403191549_016O_i.jpg"
   },
   {
    "id": "refrigerantes-coca-2l",
    "categoriaId": "refrigerantes",
-   "nome": "Coca 2l",
-   "descricao": "",
+   "nome": "Coca-Cola Garrafa 2l",
+   "descricao": "Garrafa 2l",
    "disponivel": true,
    "tamanhos": [
     {
@@ -839,13 +882,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 1500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 14,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202210180102_xnjrg2dofu.jpg"
   },
   {
    "id": "refrigerantes-coca-1l",
    "categoriaId": "refrigerantes",
-   "nome": "Coca 1l",
-   "descricao": "",
+   "nome": "Coca-Cola Original 1l",
+   "descricao": "Garrafa 1l",
    "disponivel": true,
    "tamanhos": [
     {
@@ -854,13 +899,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 1000
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 15,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202210190408_8xjeqvl4rbb.jpg"
   },
   {
    "id": "refrigerantes-fanta-laranja-1l",
    "categoriaId": "refrigerantes",
    "nome": "Fanta Laranja 1l",
-   "descricao": "",
+   "descricao": "Garrafa 1l",
    "disponivel": true,
    "tamanhos": [
     {
@@ -869,13 +916,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 1000
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 16,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202210190102_1ckfd013xee.jpg"
   },
   {
    "id": "refrigerantes-caju-sao-geraldo-2l",
    "categoriaId": "refrigerantes",
-   "nome": "Caju São Geraldo 2l",
-   "descricao": "",
+   "nome": "Refrigerante de Caju São Geraldo Garrafa 2l",
+   "descricao": "Garrafa 2l",
    "disponivel": true,
    "tamanhos": [
     {
@@ -884,13 +933,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 1500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 17,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202210180149_kt6haujy0oq.jpg"
   },
   {
    "id": "refrigerantes-guarana-antarctica-2l",
    "categoriaId": "refrigerantes",
-   "nome": "Guaraná Antarctica 2l",
-   "descricao": "",
+   "nome": "Refrigerante Guaraná Antarctica Garrafa 2l",
+   "descricao": "Garrafa 2l",
    "disponivel": true,
    "tamanhos": [
     {
@@ -899,13 +950,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 1500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 18,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202302231223_idp358i5q6.jpg"
   },
   {
    "id": "refrigerantes-guarana-1l",
    "categoriaId": "refrigerantes",
-   "nome": "Guaraná 1l",
-   "descricao": "",
+   "nome": "Refrigerante Guaraná Antarctica 1l",
+   "descricao": "Garrafa 1l",
    "disponivel": true,
    "tamanhos": [
     {
@@ -914,13 +967,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 1000
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 19,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202210202157_idv4s7wc1v.jpg"
   },
   {
    "id": "refrigerantes-fanta-2l",
    "categoriaId": "refrigerantes",
-   "nome": "Fanta 2l",
-   "descricao": "",
+   "nome": "Refrigerante Laranja Fanta Garrafa 2l",
+   "descricao": "Garrafa 2l",
    "disponivel": true,
    "tamanhos": [
     {
@@ -929,13 +984,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 1500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 20,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202603261135_7ezfk4mp23u.png"
   },
   {
    "id": "refrigerantes-soda-limonada-2l",
    "categoriaId": "refrigerantes",
-   "nome": "Soda Limonada 2l",
-   "descricao": "",
+   "nome": "Soda Limonada Antarctica 2l",
+   "descricao": "Garrafa 2l",
    "disponivel": true,
    "tamanhos": [
     {
@@ -944,13 +1001,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 1500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 21,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202510031741_yawfhuosdcc.jpeg"
   },
   {
    "id": "outros-agua-indaia-500ml",
    "categoriaId": "outros",
-   "nome": "Água Indaiá 500ml",
-   "descricao": "",
+   "nome": "Água Mineral Indaiá 500ml",
+   "descricao": "Garrafa 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -959,13 +1018,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 400
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 22,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202210200058_08wkkhoox6nj.jpg"
   },
   {
    "id": "outros-heineken-long-neck",
    "categoriaId": "outros",
-   "nome": "Heineken Long Neck",
-   "descricao": "",
+   "nome": "Heineken Long Neck 330ml",
+   "descricao": "Produto para maiores de 18 anos",
    "disponivel": true,
    "tamanhos": [
     {
@@ -974,13 +1035,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 1200
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 23,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202210192302_h5hcy03zon6.jpg"
   },
   {
    "id": "outros-h2o-limoneto",
    "categoriaId": "outros",
-   "nome": "H2O Limoneto",
-   "descricao": "",
+   "nome": "Refrigerante H2O Limoneto Pet 500ml",
+   "descricao": "Garrafa 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -989,13 +1052,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 600
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 24,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202210192314_4txx6jh01yc.jpg"
   },
   {
    "id": "outros-agua-com-gas",
    "categoriaId": "outros",
-   "nome": "Água com gás",
-   "descricao": "",
+   "nome": "Água Mineral com Gás Indaiá 500ml",
+   "descricao": "Garrafa 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1004,13 +1069,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 25,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202210200426_hfmuravdbuk.jpg"
   },
   {
    "id": "outros-aquarius-limao",
    "categoriaId": "outros",
-   "nome": "Aquarius Limão",
-   "descricao": "",
+   "nome": "Aquarius Fresh Limão 510ml",
+   "descricao": "Garrafa 510ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1019,13 +1086,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 600
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 26,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202210192214_aieah0oybyg.jpg"
   },
   {
    "id": "outros-vinho-pergola-1l",
    "categoriaId": "outros",
-   "nome": "Vinho Pérgola 1l",
-   "descricao": "",
+   "nome": "Vinho Tinto Suave Pérgola 1l",
+   "descricao": "Produto para maiores de 18 anos",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1034,13 +1103,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 3500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 27,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202309181138_8py4o1qdvdp.jpg"
   },
   {
    "id": "outros-vinho-quinta-do-morgado",
    "categoriaId": "outros",
-   "nome": "Vinho Quinta do Morgado",
-   "descricao": "",
+   "nome": "Vinho Tinto Quinta do Morgado Suave 750ml",
+   "descricao": "Produto para maiores de 18 anos",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1049,13 +1120,15 @@ module.exports={catalogoWilson:{
      "precoCentavos": 2500
     }
    ],
-   "adicionais": []
+   "adicionais": [],
+   "ordem": 28,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/820af392-002c-47b1-bfae-d7ef31743c7f/202210181021_5s1w9hskh8k.jpg"
   },
   {
    "id": "sucos-abacaxi",
    "categoriaId": "sucos",
-   "nome": "Abacaxi",
-   "descricao": "",
+   "nome": "Suco Abacaxi",
+   "descricao": "Copo 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1084,13 +1157,15 @@ module.exports={catalogoWilson:{
       }
      ]
     }
-   ]
+   ],
+   "ordem": 29,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112021855_6A3K_i.jpg"
   },
   {
    "id": "sucos-abacaxi-c-hortela",
    "categoriaId": "sucos",
-   "nome": "Abacaxi c/ hortelã",
-   "descricao": "",
+   "nome": "Suco Abacaxi c/ hortelã",
+   "descricao": "Copo 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1119,13 +1194,15 @@ module.exports={catalogoWilson:{
       }
      ]
     }
-   ]
+   ],
+   "ordem": 30,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112021855_6A3K_i.jpg"
   },
   {
    "id": "sucos-acerola",
    "categoriaId": "sucos",
-   "nome": "Acerola",
-   "descricao": "",
+   "nome": "Suco Acerola",
+   "descricao": "Copo 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1154,13 +1231,15 @@ module.exports={catalogoWilson:{
       }
      ]
     }
-   ]
+   ],
+   "ordem": 31,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112021855_6A3K_i.jpg"
   },
   {
    "id": "sucos-caja",
    "categoriaId": "sucos",
-   "nome": "Cajá",
-   "descricao": "",
+   "nome": "Suco Cajá",
+   "descricao": "Copo 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1189,13 +1268,15 @@ module.exports={catalogoWilson:{
       }
      ]
     }
-   ]
+   ],
+   "ordem": 32,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112021855_6A3K_i.jpg"
   },
   {
    "id": "sucos-caju",
    "categoriaId": "sucos",
-   "nome": "Caju",
-   "descricao": "",
+   "nome": "Suco Caju",
+   "descricao": "Copo 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1224,13 +1305,15 @@ module.exports={catalogoWilson:{
       }
      ]
     }
-   ]
+   ],
+   "ordem": 33,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112021855_6A3K_i.jpg"
   },
   {
    "id": "sucos-goiaba",
    "categoriaId": "sucos",
-   "nome": "Goiaba",
-   "descricao": "",
+   "nome": "Suco Goiaba",
+   "descricao": "Copo 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1259,13 +1342,15 @@ module.exports={catalogoWilson:{
       }
      ]
     }
-   ]
+   ],
+   "ordem": 34,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112021855_6A3K_i.jpg"
   },
   {
    "id": "sucos-graviola",
    "categoriaId": "sucos",
-   "nome": "Graviola",
-   "descricao": "",
+   "nome": "Suco Graviola",
+   "descricao": "Copo 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1294,13 +1379,15 @@ module.exports={catalogoWilson:{
       }
      ]
     }
-   ]
+   ],
+   "ordem": 35,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112021855_6A3K_i.jpg"
   },
   {
    "id": "sucos-morango",
    "categoriaId": "sucos",
-   "nome": "Morango",
-   "descricao": "",
+   "nome": "Suco Morango",
+   "descricao": "Copo 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1329,13 +1416,15 @@ module.exports={catalogoWilson:{
       }
      ]
     }
-   ]
+   ],
+   "ordem": 36,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112021855_6A3K_i.jpg"
   },
   {
    "id": "sucos-maracuja",
    "categoriaId": "sucos",
-   "nome": "Maracujá",
-   "descricao": "",
+   "nome": "Suco Maracujá",
+   "descricao": "Copo 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1364,13 +1453,15 @@ module.exports={catalogoWilson:{
       }
      ]
     }
-   ]
+   ],
+   "ordem": 37,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112021855_6A3K_i.jpg"
   },
   {
    "id": "sucos-laranja",
    "categoriaId": "sucos",
-   "nome": "Laranja",
-   "descricao": "",
+   "nome": "Suco Laranja",
+   "descricao": "Copo 500ml",
    "disponivel": true,
    "tamanhos": [
     {
@@ -1399,10 +1490,12 @@ module.exports={catalogoWilson:{
       }
      ]
     }
-   ]
+   ],
+   "ordem": 38,
+   "imagem": "https://static.ifood-static.com.br/image/upload/t_low/pratos/f226a2e0-0920-4ec3-82e3-359818f5745c/202112021855_6A3K_i.jpg"
   }
  ],
  "taxasEntrega": {
   "centro": 0
  }
-}};
+} };

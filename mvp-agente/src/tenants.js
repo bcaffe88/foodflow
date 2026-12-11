@@ -1,6 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const { catalogoWilson } = require('./cardapio-wilson');
+const { normalizarCatalogo, importarLote } = require('./produto');
 
 // Perfil/configuração por restaurante (tenant) + créditos de atendimento.
 // Segredos do cliente (Stripe/OpenAI) são guardados CIFRADOS (AES-256-GCM)
@@ -279,93 +280,17 @@ function criarTenants({ persistencia = null, catalogo = null, env = process.env 
     return achado || null;
   }
 
-  // ---- Catálogo por tenant ----
-  function precoCentavosDe(obj) {
-    if (Number.isInteger(obj?.precoCentavos)) return obj.precoCentavos;
-    if (typeof obj?.preco === 'number' && Number.isFinite(obj.preco)) return Math.round(obj.preco * 100);
-    return null;
-  }
-  function normalizarCatalogo(perfil, dados = {}) {
-    if (!Array.isArray(dados.itens)) return { ok: false, erro: 'itens_obrigatorios' };
-    if (dados.itens.length > 500) return { ok: false, erro: 'itens_demais' };
-    const itens = []; const ids = new Set();
-    for (const bruto of dados.itens) {
-      const nome = texto(bruto?.nome, 120);
-      if (nome.length < 2) return { ok: false, erro: 'item_sem_nome' };
-      const id = slug(bruto.id || nome);
-      if (!id || ids.has(id)) return { ok: false, erro: 'item_id_invalido_ou_duplicado', item: nome };
-      ids.add(id);
-      let tamanhos;
-      if (Array.isArray(bruto.tamanhos) && bruto.tamanhos.length) {
-        tamanhos = [];
-        for (const t of bruto.tamanhos) {
-          const preco = precoCentavosDe(t);
-          if (!texto(t?.nome, 60) || preco === null || preco < 0 || preco > 10_000_000) {
-            return { ok: false, erro: 'tamanho_invalido', item: nome };
-          }
-          tamanhos.push({ id: slug(t.id || t.nome) || 'unico', nome: texto(t.nome, 60), precoCentavos: preco });
-        }
-      } else {
-        const preco = precoCentavosDe(bruto);
-        if (preco === null || preco < 0 || preco > 10_000_000) {
-          return { ok: false, erro: 'preco_invalido', item: nome,
-            aviso: 'Informe precoCentavos (inteiro) ou preco em reais, ou tamanhos[].' };
-        }
-        tamanhos = [{ id: 'unico', nome: texto(bruto.tamanhoNome, 60) || 'Unidade', precoCentavos: preco }];
-      }
-      const adicionais = [];
-      for (const a of bruto.adicionais || []) {
-        const preco = precoCentavosDe(a);
-        if (!texto(a?.nome, 60) || preco === null || preco < 0) return { ok: false, erro: 'adicional_invalido', item: nome };
-        adicionais.push({ id: slug(a.id || a.nome), nome: texto(a.nome, 60), precoCentavos: preco });
-      }
-      const gruposOpcoes = [];
-      for (const g of bruto.gruposOpcoes || []) {
-        const opcoes = [];
-        for (const o of g.opcoes || []) {
-          const precosPorTamanho = o.precosPorTamanho
-            ? Object.fromEntries(Object.entries(o.precosPorTamanho).map(([k, v]) => [slug(k), Math.round(Number(v))])) : undefined;
-          opcoes.push({ id: slug(o.id || o.nome), nome: texto(o.nome, 80),
-            precoCentavos: precoCentavosDe(o) ?? 0, ...(precosPorTamanho ? { precosPorTamanho } : {}) });
-        }
-        gruposOpcoes.push({ id: slug(g.id || g.nome), nome: texto(g.nome, 60), min: g.min || 0,
-          max: g.max ?? 99, ...(g.maxPorTamanho ? { maxPorTamanho: g.maxPorTamanho } : {}),
-          ...(g.regra ? { regra: g.regra } : {}), opcoes });
-      }
-      itens.push({ id, categoriaId: slug(bruto.categoriaId || bruto.categoria || 'geral') || 'geral',
-        nome, descricao: texto(bruto.descricao, 300), disponivel: bruto.disponivel !== false,
-        ...(bruto.imagem ? { imagem: texto(bruto.imagem, 500) } : {}),
-        tamanhos, adicionais, ...(gruposOpcoes.length ? { gruposOpcoes } : {}) });
-    }
-    const categoriasMap = new Map();
-    for (const c of dados.categorias || []) {
-      const id = slug(c?.id || c?.nome); if (id) categoriasMap.set(id, texto(c.nome, 60) || id);
-    }
-    for (const i of itens) if (!categoriasMap.has(i.categoriaId)) categoriasMap.set(i.categoriaId, i.categoriaId);
-    const taxasEntrega = {};
-    const taxasBrutas = dados.taxasEntrega ?? perfil.catalogo?.taxasEntrega ?? {};
-    for (const [bairro, taxa] of Object.entries(taxasBrutas)) {
-      const v = Number(taxa);
-      if (!Number.isInteger(v) || v < 0 || v > 1_000_000) return { ok: false, erro: 'taxa_entrega_invalida', bairro };
-      taxasEntrega[slug(bairro).replace(/-/g, ' ')] = v;
-    }
-    let horario = dados.horario ?? perfil.catalogo?.horario ?? perfil.horario;
-    if (horario) {
-      const abre = Number(horario.abre); const fecha = Number(horario.fecha);
-      if (![abre, fecha].every((h) => Number.isInteger(h) && h >= 0 && h <= 23)) return { ok: false, erro: 'horario_invalido' };
-      horario = { abre, fecha };
-    }
-    return { ok: true, catalogo: {
-      tenantId: perfil.tenantId, nome: texto(dados.nome, 80) || perfil.nome, horario,
-      categorias: [...categoriasMap].map(([id, nome]) => ({ id, nome })),
-      itens, taxasEntrega,
-    } };
-  }
-
+  // ---- Catálogo por tenant (modelo em produto.js) ----
   async function obterCatalogo(tenantId) {
     const perfil = await obterExistente(tenantId);
     if (!perfil) return null;
-    if (tenantId === 'wilson-pizza' && ((perfil.catalogo?.itens?.length || 0) > 20 || perfil.nome === 'Wilson Pizzas Forno a Lenha')) return catalogoWilson; // importado iFood -> versão com opções
+    // Migração Wilson: catálogo antigo importado (sem monte-sua-pizza) é
+    // substituído pela versão com opções; edições posteriores são respeitadas.
+    if (tenantId === 'wilson-pizza' && !perfil.catalogo?.itens?.some((i) => i.id === 'monte-sua-pizza')
+      && (perfil.nome === 'Wilson Pizzas Forno a Lenha' || (perfil.catalogo?.itens?.length || 0) > 20)) {
+      const norm = normalizarCatalogo(perfil, structuredClone(catalogoWilson));
+      if (norm.ok) { perfil.catalogo = norm.catalogo; perfil.nome = norm.catalogo.nome; await persistir(perfil); }
+    }
     if (perfil.catalogo) return perfil.catalogo;
     return tenantId === catalogo?.tenantId ? catalogo : null;
   }
@@ -385,7 +310,7 @@ function criarTenants({ persistencia = null, catalogo = null, env = process.env 
   async function adicionarItem(tenantId, item = {}) {
     const perfil = await obterExistente(tenantId);
     if (!perfil) return { ok: false, erro: 'tenant_invalido' };
-    const atual = perfil.catalogo || { itens: [], categorias: [], taxasEntrega: {} };
+    const atual = (await obterCatalogo(tenantId)) || { itens: [], categorias: [], taxasEntrega: {} };
     const id = slug(item.id || item.nome);
     const itens = atual.itens.filter((i) => i.id !== id);
     itens.push(item);
@@ -393,15 +318,28 @@ function criarTenants({ persistencia = null, catalogo = null, env = process.env 
   }
 
   async function removerItem(tenantId, itemId) {
+    const atual = await obterCatalogo(tenantId);
+    if (!atual) return { ok: false, erro: 'catalogo_nao_cadastrado' };
+    const itens = atual.itens.filter((i) => i.id !== itemId);
+    if (itens.length === atual.itens.length) return { ok: false, erro: 'item_nao_encontrado' };
+    return salvarCatalogo(tenantId, { ...atual, itens });
+  }
+
+  async function importarCatalogo(tenantId, { formato, conteudo, modo = 'mesclar' } = {}) {
     const perfil = await obterExistente(tenantId);
-    if (!perfil?.catalogo) return { ok: false, erro: 'catalogo_nao_cadastrado' };
-    const itens = perfil.catalogo.itens.filter((i) => i.id !== itemId);
-    if (itens.length === perfil.catalogo.itens.length) return { ok: false, erro: 'item_nao_encontrado' };
-    return salvarCatalogo(tenantId, { ...perfil.catalogo, itens });
+    if (!perfil) return { ok: false, erro: 'tenant_invalido' };
+    const lote = importarLote({ formato, conteudo });
+    if (!lote.ok) return lote;
+    const atual = modo === 'substituir' ? null : await obterCatalogo(tenantId);
+    const idsNovos = new Set(lote.itens.map((i) => slug(i.id || i.nome)));
+    const itens = [...(atual?.itens || []).filter((i) => !idsNovos.has(i.id)), ...lote.itens];
+    const r = await salvarCatalogo(tenantId, { ...(atual || {}), itens,
+      categorias: lote.categorias || atual?.categorias });
+    return r.ok ? { ...r, importados: lote.itens.length, totalItens: r.catalogo.itens.length } : r;
   }
 
   return { obter, obterExistente, cadastrar, verificarToken, rotacionarToken, buscarPorWhatsapp,
-    obterCatalogo, salvarCatalogo, adicionarItem, removerItem,
+    obterCatalogo, salvarCatalogo, adicionarItem, removerItem, importarCatalogo,
     visaoPublica, atualizarConfiguracao, segredo, debitarCredito, recarregarCreditos, gerarPrompt,
     flush: () => fila };
 }
