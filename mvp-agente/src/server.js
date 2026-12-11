@@ -9,6 +9,7 @@ const { criarPersistencia } = require('./persistencia');
 const { criarTenants } = require('./tenants');
 const { paginaConfiguracoes } = require('./onboarding');
 const { paginaCardapio } = require('./cardapio-publico');
+const { paginaInicial } = require('./pagina-inicial');
 const { criarEvolution, mensagensEvolution } = require('./evolution');
 
 function criarServidor({ agente, stripe, n8n = criarN8n(),
@@ -153,6 +154,10 @@ function criarServidor({ agente, stripe, n8n = criarN8n(),
       const url = new URL(req.url, 'http://localhost');
       const caminho = url.pathname;
 
+      if (req.method === 'GET' && (caminho === '/' || caminho === '/inicio')) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=60', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+        return res.end(paginaInicial());
+      }
       if (req.method === 'GET' && caminho === '/health') {
         return responder(res, 200, { ok: true, servico: 'foodflow-mvp-agente',
           stripe: stripePlataforma.modo, n8n: n8n.modo, persistencia: ag.persistenciaModo || 'memoria', ambiente: producao ? 'production' : 'development' });
