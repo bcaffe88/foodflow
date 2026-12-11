@@ -128,9 +128,15 @@ function criarPersistenciaPostgres({ connectionString, poolImpl } = {}) {
     return pool;
   };
   const q = (sql, params) => obterPool().query(sql, params);
+  let initPromise = null;
   return {
     modo: 'postgres',
-    async init() { for (const sql of DDL) await q(sql); },
+    // Memoizado: chamadas simultâneas compartilham o mesmo DDL (sem corrida).
+    init() {
+      if (!initPromise) initPromise = (async () => { for (const sql of DDL) await q(sql); })()
+        .catch((e) => { initPromise = null; throw e; });
+      return initPromise;
+    },
     async salvarCarrinho(tenantId, telefone, carrinho) {
       await q(`INSERT INTO foodflow_carrinhos (tenant_id, telefone, dados) VALUES ($1,$2,$3)
                ON CONFLICT (tenant_id, telefone) DO UPDATE SET dados = EXCLUDED.dados, atualizado_em = now()`,
