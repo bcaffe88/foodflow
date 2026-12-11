@@ -60,7 +60,8 @@ function criarAuth({ persistencia = null, tenants = null, agora = () => new Date
     },
     async apagarSessao(tokenHash) { if (usaPers) return persistencia.apagarSessao(tokenHash); memSessoes.delete(tokenHash); },
   };
-  if (persistencia?.init) persistencia.init().catch(() => {});
+  // init da persistência é do servidor (preparar): chamar aqui em paralelo
+  // disputava o DDL e derrubava a carga inicial.
 
   const tentativas = new Map(); // chave -> [timestamps] anti força-bruta
   function limitado(chave) {
