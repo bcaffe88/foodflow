@@ -139,7 +139,7 @@ let entregadores=[];
 async function carregar(){
  const r=await fetch('/api/painel/'+papel);
  if(r.status===401){location.href='/login/'+papel;return;}
- const d=await r.json();entregadores=d.entregadores||d.motoboys||[];
+ const d=await r.json();entregadores=d.entregadores||[];
  document.getElementById('saudacao').innerHTML='Olá, <em>'+esc(d.usuario.nome.split(' ')[0])+'</em>';
  document.getElementById('sub').textContent=d.usuario.nomeRestaurante?d.usuario.nomeRestaurante+' · '+d.usuario.email:d.usuario.email;
  if(papel==='restaurante'&&d.usuario.tenantId){
@@ -158,7 +158,7 @@ function cardPedido(p){
    const prox={aguardando_pagamento:['aceito','Aceitar pedido'],aceito:['preparo','Começar preparo'],preparo:['saiu_entrega','Saiu para entrega'],saiu_entrega:['entregue','Marcar entregue']}[p.status];
    if(prox)acoes+='<button class="primary" style="width:auto;margin:0" data-acao="status" data-id="'+p.id+'" data-status="'+prox[0]+'">'+prox[1]+'</button>';
    if(!['entregue','cancelado'].includes(p.status)&&entregadores.length)
-     acoes+='<select id="mb-'+p.id+'">'+entregadores.map(m=>'<option value="'+m.id+'"'+(m.id===(p.entregadorId||p.motoboyId)?' selected':'')+'>'+esc(m.nome)+'</option>').join('')+'</select><button class="ghost" data-acao="entregador" data-id="'+p.id+'">Atribuir entregador</button>';
+     acoes+='<select id="mb-'+p.id+'">'+entregadores.map(m=>'<option value="'+m.id+'"'+(m.id===p.entregadorId?' selected':'')+'>'+esc(m.nome)+'</option>').join('')+'</select><button class="ghost" data-acao="entregador" data-id="'+p.id+'">Atribuir entregador</button>';
  }
  if(papel==='entregador'){
    if(p.status==='preparo')acoes+='<button class="primary" style="width:auto;margin:0" data-acao="sair" data-id="'+p.id+'">Retirei — sair para entrega</button>';
@@ -166,7 +166,7 @@ function cardPedido(p){
  }
  return '<article class="pedido"><div class="topo"><strong>'+esc(p.nomeRestaurante||'Pedido')+' · '+brl(p.totalCentavos)+'</strong><span class="status">'+(STATUS[p.status]||p.status)+'</span></div>'
   +'<p>'+new Date(p.criadoEm).toLocaleString('pt-BR')+(p.nomeCliente?' · '+esc(p.nomeCliente):'')+(p.telefone?' · '+esc(p.telefone):'')+'</p>'
-  +'<ul>'+itens+'</ul><p>Entrega: '+esc(p.endereco||'')+(p.bairro?' — '+esc(p.bairro):'')+((p.entregadorNome||p.motoboyNome)?' · Entregador: '+esc(p.entregadorNome||p.motoboyNome):'')+'</p>'
+  +'<ul>'+itens+'</ul><p>Entrega: '+esc(p.endereco||'')+(p.bairro?' — '+esc(p.bairro):'')+(p.entregadorNome?' · Entregador: '+esc(p.entregadorNome):'')+'</p>'
   +(acoes?'<div class="acoes">'+acoes+'</div>':'')+'</article>';
 }
 async function acao(b){
