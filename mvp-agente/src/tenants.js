@@ -341,7 +341,37 @@ function criarTenants({ persistencia = null, catalogo = null, env = process.env 
     return r.ok ? { ...r, importados: lote.itens.length, totalItens: r.catalogo.itens.length } : r;
   }
 
-  return { obter, obterExistente, cadastrar, verificarToken, rotacionarToken, buscarPorWhatsapp,
+  // Marketplace público: só restaurantes reais cadastrados COM cardápio.
+  // Nunca expõe token, créditos ou segredos; Wilson é um item da lista.
+  async function listarPublicos() {
+    const mapa = new Map();
+    const persistidos = persistencia?.listarTenants
+      ? await persistencia.listarTenants().catch(() => []) : [];
+    for (const p of persistidos) if (p?.tenantId) mapa.set(p.tenantId, p);
+    for (const p of cache.values()) mapa.set(p.tenantId, p);
+    if (catalogo?.tenantId && !mapa.has(catalogo.tenantId)) {
+      const padrao = await obterExistente(catalogo.tenantId).catch(() => null);
+      if (padrao) mapa.set(padrao.tenantId, padrao);
+    }
+    const lista = [];
+    for (const perfil of mapa.values()) {
+      if (!perfil || perfil.tenantId === 'pizzaria-exemplo') continue;
+      if (!cache.has(perfil.tenantId)) cache.set(perfil.tenantId, perfil);
+      const cat = await obterCatalogo(perfil.tenantId).catch(() => null);
+      const itens = (cat?.itens || []).filter((i) => i.disponivel !== false);
+      if (!cat || !itens.length) continue;
+      const foto = itens.find((i) => i.imagem)?.imagem || null;
+      lista.push({ tenantId: perfil.tenantId, nome: perfil.nome || cat.nome,
+        cidade: cat.cidade || null, avaliacao: cat.avaliacao ?? null,
+        pedidoMinimoCentavos: cat.pedidoMinimoCentavos ?? null,
+        abreTexto: cat.abreTexto || null, horario: perfil.horario || cat.horario || null,
+        categorias: (cat.categorias || []).map((c) => c.nome).filter(Boolean).slice(0, 6),
+        totalItens: itens.length, foto, cardapioUrl: `/cardapio/${perfil.tenantId}` });
+    }
+    return lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  }
+
+  return { obter, obterExistente, cadastrar, listarPublicos, verificarToken, rotacionarToken, buscarPorWhatsapp,
     obterCatalogo, salvarCatalogo, adicionarItem, removerItem, importarCatalogo,
     visaoPublica, atualizarConfiguracao, segredo, debitarCredito, recarregarCreditos, gerarPrompt,
     flush: () => fila };

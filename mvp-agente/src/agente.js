@@ -216,7 +216,7 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
       taxaEntregaCentavos: entrega.taxaCentavos,
       totalCentavos: entrega.taxaCentavos === null ? resumo.subtotalCentavos : resumo.totalCentavos,
       taxaAConfirmar: entrega.taxaCentavos === null,
-      bairro, endereco, usuarioId, nomeCliente, motoboyId: null, motoboyNome: null, status: 'aguardando_confirmacao',
+      bairro, endereco, usuarioId, nomeCliente, entregadorId: null, entregadorNome: null, motoboyId: null, motoboyNome: null, status: 'aguardando_confirmacao',
       historico: [{ status: 'aguardando_confirmacao', em: agora().toISOString() }],
       criadoEm: agora().toISOString(),
     };
@@ -241,12 +241,14 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
     if (!pedido) return { ok: false, erro: 'pedido_nao_encontrado' };
     return transicionar(pedido, novoStatus);
   }
-  function atribuir_motoboy(pedidoId, motoboy) {
+  function atribuir_entregador(pedidoId, entregador) {
     const pedido = pedidos.get(pedidoId);
     if (!pedido) return { ok: false, erro: 'pedido_nao_encontrado' };
     if (['entregue', 'cancelado'].includes(pedido.status)) return { ok: false, erro: 'pedido_encerrado', status: pedido.status };
-    pedido.motoboyId = motoboy.id; pedido.motoboyNome = motoboy.nome;
-    pedido.historico.push({ status: pedido.status, em: agora().toISOString(), motoboyId: motoboy.id });
+    pedido.entregadorId = entregador.id; pedido.entregadorNome = entregador.nome;
+    // Espelho legado p/ pedidos/APIs antigos; a interface só mostra "entregador".
+    pedido.motoboyId = entregador.id; pedido.motoboyNome = entregador.nome;
+    pedido.historico.push({ status: pedido.status, em: agora().toISOString(), entregadorId: entregador.id });
     persistirPedido(pedido);
     return { ok: true, pedido: structuredClone(pedido) };
   }
@@ -321,7 +323,8 @@ function criarAgente({ catalogo: catalogoInicial, pixProvider = criarPixMock(), 
   return {
     listar_categoria, buscar_item, adicionar_ao_carrinho, remover_item, limpar_carrinho,
     resumo_pedido, calcular_entrega, fechar_pedido, gerar_pix,
-    confirmar_pagamento, avancar_status, consultar_status, chamar_humano, atribuir_motoboy,
+    confirmar_pagamento, avancar_status, consultar_status, chamar_humano, atribuir_entregador,
+    atribuir_motoboy: atribuir_entregador,
     registrar_mensagem, dentroDoHorario, processar_webhook_meta, processar_mensagem_externa, preparar, flushPersistencia,
     atualizarCatalogo(novo) { if (novo) catalogo = novo; },
     get catalogoAtual() { return catalogo; },

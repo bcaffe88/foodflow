@@ -1,11 +1,11 @@
 'use strict';
-// Páginas de acesso e painéis: restaurante, motoboy e consumidor.
+// Páginas de acesso e painéis: restaurante, entregador e consumidor.
 // Visual premium escuro/dourado, mesmo padrão da página inicial e do cardápio.
 const PAPEIS_UI = {
   restaurante: { titulo: 'Restaurante', chamada: 'Gerencie pedidos, cardápio e entregas do seu restaurante.',
     painel: '/painel/restaurante' },
-  motoboy: { titulo: 'Motoboy', chamada: 'Veja as entregas atribuídas a você e confirme cada entrega.',
-    painel: '/painel/motoboy' },
+  entregador: { titulo: 'Entregador', chamada: 'Veja as entregas atribuídas a você e confirme cada entrega.',
+    painel: '/painel/entregador' },
   consumidor: { titulo: 'Consumidor', chamada: 'Acompanhe seus pedidos e peça de novo com facilidade.',
     painel: '/painel/consumidor' },
 };
@@ -80,14 +80,14 @@ document.getElementById('f').addEventListener('submit',async(e)=>{e.preventDefau
 
 function camposExtras(papel) {
   if (papel === 'restaurante') return `
-<label for="nomeRestaurante">Nome do restaurante</label><input id="nomeRestaurante" placeholder="Ex.: Wilson Pizzas Forno a Lenha">
-<div class="grid2"><div><label for="tenantId">Identificador do restaurante (opcional)</label><input id="tenantId" placeholder="ex.: wilson-pizza"></div>
+<label for="nomeRestaurante">Nome do restaurante</label><input id="nomeRestaurante" placeholder="Nome da sua loja">
+<div class="grid2"><div><label for="tenantId">Identificador do restaurante (opcional)</label><input id="tenantId" placeholder="ex.: minha-loja"></div>
 <div><label for="tokenRestaurante">Token do restaurante (só p/ vincular loja já cadastrada)</label><input id="tokenRestaurante" type="password" autocomplete="off" placeholder="Token recebido no cadastro"></div></div>
 <p class="lead" style="margin:12px 0 0;font-size:14px">Restaurante novo: informe só o nome e criamos sua loja com cardápio e configurações. Loja já cadastrada no FoodFlow: informe o identificador e o token dela para vincular sua conta.</p>`;
-  if (papel === 'motoboy') return `
+  if (papel === 'entregador') return `
 <div class="grid2"><div><label for="veiculo">Veículo</label><input id="veiculo" placeholder="Ex.: Moto"></div>
 <div><label for="placa">Placa</label><input id="placa" placeholder="ABC1D23"></div></div>
-<label for="tenantId">Restaurante para o qual você entrega (opcional)</label><input id="tenantId" placeholder="ex.: wilson-pizza">`;
+<label for="tenantId">Restaurante para o qual você entrega (opcional)</label><input id="tenantId" placeholder="ex.: minha-loja">`;
   return `<div class="grid2"><div><label for="endereco">Endereço de entrega</label><input id="endereco" placeholder="Rua, número"></div>
 <div><label for="bairro">Bairro</label><input id="bairro" placeholder="Seu bairro"></div></div>`;
 }
@@ -127,7 +127,7 @@ function paginaPainel(papel) {
 <h1 id="saudacao">Painel do <em>${ui.titulo.toLowerCase()}</em></h1>
 <p class="lead" id="sub">${ui.chamada}</p>
 <div class="stats" id="stats"></div>${extras}
-<h2 style="margin:30px 0 4px">${papel === 'motoboy' ? 'Suas entregas' : papel === 'consumidor' ? 'Meus pedidos' : 'Fila de pedidos'}</h2>
+<h2 style="margin:30px 0 4px">${papel === 'entregador' ? 'Suas entregas' : papel === 'consumidor' ? 'Meus pedidos' : 'Fila de pedidos'}</h2>
 <div id="lista"><p class="vazio">Carregando…</p></div>
 <p class="troca"><button class="ghost" id="sair" type="button">Sair da conta</button></p>
 <script>
@@ -135,11 +135,11 @@ const papel=${JSON.stringify(papel)};
 const brl=(c)=>((c||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const STATUS={aguardando_confirmacao:'Aguardando confirmação',aguardando_pagamento:'Aguardando pagamento',aceito:'Aceito',preparo:'Em preparo',saiu_entrega:'Saiu para entrega',entregue:'Entregue',cancelado:'Cancelado'};
 const esc=(s)=>String(s??'').replace(/[&<>"]/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let motoboys=[];
+let entregadores=[];
 async function carregar(){
  const r=await fetch('/api/painel/'+papel);
  if(r.status===401){location.href='/login/'+papel;return;}
- const d=await r.json();motoboys=d.motoboys||[];
+ const d=await r.json();entregadores=d.entregadores||d.motoboys||[];
  document.getElementById('saudacao').innerHTML='Olá, <em>'+esc(d.usuario.nome.split(' ')[0])+'</em>';
  document.getElementById('sub').textContent=d.usuario.nomeRestaurante?d.usuario.nomeRestaurante+' · '+d.usuario.email:d.usuario.email;
  if(papel==='restaurante'&&d.usuario.tenantId){
@@ -147,7 +147,7 @@ async function carregar(){
    document.getElementById('link-config').href='/configuracoes/'+d.usuario.tenantId;}
  document.getElementById('stats').innerHTML=(d.stats||[]).map(s=>'<div class="stat"><b>'+esc(s.valor)+'</b><span>'+esc(s.rotulo)+'</span></div>').join('');
  const lista=document.getElementById('lista');
- if(!d.pedidos.length){lista.innerHTML='<p class="vazio">'+(papel==='motoboy'?'Nenhuma entrega atribuída a você ainda. Quando o restaurante atribuir um pedido, ele aparece aqui.':papel==='consumidor'?'Você ainda não fez pedidos com esta conta. Veja o cardápio da Wilson Pizzas Forno a Lenha e peça pelo site ou WhatsApp.':'Nenhum pedido ainda. Pedidos do cardápio online e do WhatsApp aparecem aqui em tempo real.')+'</p>'+(papel==='consumidor'?'<p style="text-align:center"><a class="btn primary" style="width:auto" href="/cardapio/wilson-pizza">Ver cardápio</a></p>':'');return;}
+ if(!d.pedidos.length){lista.innerHTML='<p class="vazio">'+(papel==='entregador'?'Nenhuma entrega atribuída a você ainda. Quando o restaurante atribuir um pedido, ele aparece aqui.':papel==='consumidor'?'Você ainda não fez pedidos com esta conta. Veja os cardápios dos restaurantes e peça pelo site ou WhatsApp.':'Nenhum pedido ainda. Pedidos do cardápio online e do WhatsApp aparecem aqui em tempo real.')+'</p>'+(papel==='consumidor'?'<p style="text-align:center"><a class="btn primary" style="width:auto" href="/cardapios">Ver cardápios</a></p>':'');return;}
  lista.innerHTML=d.pedidos.map(p=>cardPedido(p)).join('');
  lista.querySelectorAll('[data-acao]').forEach(b=>b.addEventListener('click',()=>acao(b)));
 }
@@ -157,24 +157,24 @@ function cardPedido(p){
  if(papel==='restaurante'){
    const prox={aguardando_pagamento:['aceito','Aceitar pedido'],aceito:['preparo','Começar preparo'],preparo:['saiu_entrega','Saiu para entrega'],saiu_entrega:['entregue','Marcar entregue']}[p.status];
    if(prox)acoes+='<button class="primary" style="width:auto;margin:0" data-acao="status" data-id="'+p.id+'" data-status="'+prox[0]+'">'+prox[1]+'</button>';
-   if(!['entregue','cancelado'].includes(p.status)&&motoboys.length)
-     acoes+='<select id="mb-'+p.id+'">'+motoboys.map(m=>'<option value="'+m.id+'"'+(m.id===p.motoboyId?' selected':'')+'>'+esc(m.nome)+'</option>').join('')+'</select><button class="ghost" data-acao="motoboy" data-id="'+p.id+'">Atribuir motoboy</button>';
+   if(!['entregue','cancelado'].includes(p.status)&&entregadores.length)
+     acoes+='<select id="mb-'+p.id+'">'+entregadores.map(m=>'<option value="'+m.id+'"'+(m.id===(p.entregadorId||p.motoboyId)?' selected':'')+'>'+esc(m.nome)+'</option>').join('')+'</select><button class="ghost" data-acao="entregador" data-id="'+p.id+'">Atribuir entregador</button>';
  }
- if(papel==='motoboy'){
+ if(papel==='entregador'){
    if(p.status==='preparo')acoes+='<button class="primary" style="width:auto;margin:0" data-acao="sair" data-id="'+p.id+'">Retirei — sair para entrega</button>';
    if(p.status==='saiu_entrega')acoes+='<button class="primary" style="width:auto;margin:0" data-acao="entregue" data-id="'+p.id+'">Confirmar entrega</button>';
  }
  return '<article class="pedido"><div class="topo"><strong>'+esc(p.nomeRestaurante||'Pedido')+' · '+brl(p.totalCentavos)+'</strong><span class="status">'+(STATUS[p.status]||p.status)+'</span></div>'
   +'<p>'+new Date(p.criadoEm).toLocaleString('pt-BR')+(p.nomeCliente?' · '+esc(p.nomeCliente):'')+(p.telefone?' · '+esc(p.telefone):'')+'</p>'
-  +'<ul>'+itens+'</ul><p>Entrega: '+esc(p.endereco||'')+(p.bairro?' — '+esc(p.bairro):'')+(p.motoboyNome?' · Motoboy: '+esc(p.motoboyNome):'')+'</p>'
+  +'<ul>'+itens+'</ul><p>Entrega: '+esc(p.endereco||'')+(p.bairro?' — '+esc(p.bairro):'')+((p.entregadorNome||p.motoboyNome)?' · Entregador: '+esc(p.entregadorNome||p.motoboyNome):'')+'</p>'
   +(acoes?'<div class="acoes">'+acoes+'</div>':'')+'</article>';
 }
 async function acao(b){
  b.disabled=true;
  let url,corpo={};
  if(b.dataset.acao==='status'){url='/api/painel/restaurante/pedidos/'+b.dataset.id+'/status';corpo={status:b.dataset.status};}
- else if(b.dataset.acao==='motoboy'){url='/api/painel/restaurante/pedidos/'+b.dataset.id+'/atribuir-motoboy';corpo={motoboyId:document.getElementById('mb-'+b.dataset.id).value};}
- else{url='/api/painel/motoboy/pedidos/'+b.dataset.id+'/'+b.dataset.acao;}
+ else if(b.dataset.acao==='entregador'){url='/api/painel/restaurante/pedidos/'+b.dataset.id+'/atribuir-entregador';corpo={entregadorId:document.getElementById('mb-'+b.dataset.id).value};}
+ else{url='/api/painel/entregador/pedidos/'+b.dataset.id+'/'+b.dataset.acao;}
  const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(corpo)});
  if(r.ok)carregar();else{b.disabled=false;alert('Não foi possível concluir. Atualize a página e tente de novo.');}
 }

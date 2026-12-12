@@ -35,18 +35,19 @@ test('senha guardada só como hash scrypt com salt', () => {
 
 test('páginas de login/cadastro/painel dos três papéis e raiz sem referência fictícia', async (t) => {
   const { base } = await subir(t);
-  for (const caminho of ['/login', '/login/restaurante', '/login/motoboy', '/login/consumidor',
-    '/cadastro/restaurante', '/cadastro/motoboy', '/cadastro/consumidor',
-    '/painel/restaurante', '/painel/motoboy', '/painel/consumidor']) {
+  for (const caminho of ['/login', '/login/restaurante', '/login/entregador', '/login/consumidor',
+    '/cadastro/restaurante', '/cadastro/entregador', '/cadastro/consumidor',
+    '/painel/restaurante', '/painel/entregador', '/painel/consumidor']) {
     const r = await req(base, caminho);
     assert.equal(r.status, 200, caminho);
     assert.doesNotMatch(r.texto, /demonstra|pizzaria-exemplo|usuário demo/i, caminho);
   }
   const raiz = await req(base, '/');
   assert.match(raiz.texto, /href="\/login\/restaurante"/);
-  assert.match(raiz.texto, /href="\/login\/motoboy"/);
+  assert.match(raiz.texto, /href="\/login\/entregador"/);
   assert.match(raiz.texto, /href="\/login\/consumidor"/);
-  assert.match(raiz.texto, /Wilson Pizzas Forno a Lenha/);
+  assert.match(raiz.texto, /Ver cardápios/);
+  assert.doesNotMatch(raiz.texto, /motoboy/i);
   assert.doesNotMatch(raiz.texto, /demonstra|exemplo|demo/i);
   const ficticio = await req(base, '/cardapio/pizzaria-exemplo');
   assert.equal(ficticio.status, 404);
@@ -93,9 +94,10 @@ test('fluxo completo: cadastro dos três, pedido, atribuição e entrega', async
   const painelCons = await req(base, '/api/painel/consumidor', { cookie: cons.cookie });
   assert.equal(painelCons.json.pedidos.length, 1);
   const motoboy = await req(base, '/api/auth/cadastro/motoboy', { metodo: 'POST', corpo: {
-    nome: 'Carlos Motoboy', email: 'carlos@teste.com', senha: 'senha-forte-3',
+    nome: 'Carlos Entregador', email: 'carlos@teste.com', senha: 'senha-forte-3',
     telefone: '87977776666', veiculo: 'Moto', placa: 'ABC1D23', tenantId: tenantMaria } });
   assert.equal(motoboy.status, 201);
+  assert.equal(motoboy.json.usuario.papel, 'entregador');
   const painelMoto0 = await req(base, '/api/painel/motoboy', { cookie: motoboy.cookie });
   assert.equal(painelMoto0.json.pedidos.length, 0);
   // Papel errado não acessa painel alheio; sem sessão, 401.

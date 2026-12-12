@@ -121,15 +121,15 @@ pague na página de checkout com cartão de teste, e confira
   Com chave OpenAI própria, não debita créditos.
 - Rotas sensíveis em produção sem `API_KEY` ficam fechadas (401).
 
-## Acesso: restaurante, motoboy e consumidor
+## Acesso: restaurante, entregador e consumidor
 
 Fluxos restaurados do FoodFlow antigo, com senha só como hash scrypt e
 sessão opaca (cookie HttpOnly; no banco, só o sha256 do token):
 
-- Login: `/login/restaurante`, `/login/motoboy`, `/login/consumidor`
-- Cadastro: `/cadastro/restaurante`, `/cadastro/motoboy`, `/cadastro/consumidor`
-- Painéis: `/painel/restaurante` (fila de pedidos, status, atribuir motoboy,
-  links de cardápio/configurações), `/painel/motoboy` (entregas atribuídas,
+- Login: `/login/restaurante`, `/login/entregador`, `/login/consumidor`
+- Cadastro: `/cadastro/restaurante`, `/cadastro/entregador`, `/cadastro/consumidor`
+- Painéis: `/painel/restaurante` (fila de pedidos, status, atribuir entregador,
+  links de cardápio/configurações), `/painel/entregador` (entregas atribuídas,
   sair/entregue), `/painel/consumidor` (meus pedidos)
 - API: `POST /api/auth/cadastro/<papel>`, `POST /api/auth/login`,
   `POST /api/auth/logout`, `GET /api/auth/me`, `GET /api/painel/<papel>`
@@ -138,3 +138,18 @@ sessão opaca (cookie HttpOnly; no banco, só o sha256 do token):
   cadastrada (ex.: Wilson Pizzas Forno a Lenha, `wilson-pizza`) exige o token
   do restaurante. Usuários e sessões persistem em `foodflow_usuarios` e
   `foodflow_sessoes` no Postgres.
+
+
+## Marketplace (Ver cardápios)
+
+- `GET /` — home de vendas: lista restaurantes cadastrados reais e CTA de
+  cadastro do restaurante (R$ 297/mês). Nenhum restaurante é o produto.
+- `GET /cardapios` (alias `/restaurantes`) — todos os restaurantes
+  cadastrados com cardápio publicado; `GET /api/cardapios` — mesmo dado em
+  JSON público (sem token, créditos ou segredos).
+- Termo canônico: **entregador** (`/login/entregador`, `/cadastro/entregador`,
+  `/painel/entregador`). URLs antigas com `motoboy` redirecionam (301) e as
+  APIs legadas continuam aceitas para não quebrar contas/pedidos antigos.
+- Observabilidade: toda resposta leva `X-Request-Id`; em produção cada
+  requisição gera log JSON (método, caminho sem query, status, duração),
+  sem corpo/PII. Desligar: `FOODFLOW_LOG_REQUESTS=0`.

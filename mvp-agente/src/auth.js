@@ -1,11 +1,13 @@
 'use strict';
-// Autenticação FoodFlow: restaurante, motoboy e consumidor (fluxos do
+// Autenticação FoodFlow: restaurante, entregador e consumidor (fluxos do
 // FoodFlow antigo: /api/auth/login, /api/auth/register, register-driver,
 // register-restaurant), com segurança atual: senha só como hash scrypt com
 // salt, sessão opaca guardada como sha256, papéis separados.
 const crypto = require('node:crypto');
 
-const PAPEIS = ['restaurante', 'motoboy', 'consumidor'];
+const PAPEIS = ['restaurante', 'entregador', 'consumidor'];
+// 'motoboy' é nome legado: aceito na entrada, nunca exibido nem gravado em conta nova.
+const normalizarPapel = (p) => p === 'motoboy' || p === 'driver' ? 'entregador' : p;
 const SESSAO_MS = 7 * 24 * 60 * 60 * 1000;
 const texto = (v, max) => String(v ?? '').trim().slice(0, max);
 const emailNorm = (v) => texto(v, 160).toLowerCase();
@@ -32,7 +34,7 @@ const HASH_DUMMY = hashSenha(crypto.randomBytes(24).toString('base64'));
 function visaoUsuario(u) {
   if (!u) return null;
   const { senhaHash, ...resto } = u;
-  return resto;
+  return { ...resto, papel: normalizarPapel(resto.papel) };
 }
 
 function criarAuth({ persistencia = null, tenants = null, agora = () => new Date() } = {}) {
@@ -83,7 +85,8 @@ function criarAuth({ persistencia = null, tenants = null, agora = () => new Date
     return { token, expiraEm };
   }
 
-  async function cadastrar(papel, dados = {}) {
+  async function cadastrar(papelBruto, dados = {}) {
+    const papel = normalizarPapel(papelBruto);
     if (!PAPEIS.includes(papel)) return { ok: false, erro: 'papel_invalido' };
     const nome = texto(dados.nome, 100);
     const email = emailNorm(dados.email);
@@ -125,7 +128,7 @@ function criarAuth({ persistencia = null, tenants = null, agora = () => new Date
         usuario.tenantId = r.tenantId; usuario.nomeRestaurante = nomeRestaurante;
       }
     }
-    if (papel === 'motoboy') {
+    if (papel === 'entregador') {
       usuario.veiculo = texto(dados.veiculo || dados.vehicleType, 40) || null;
       usuario.placa = texto(dados.placa || dados.plateNumber, 10).toUpperCase() || null;
       const tenantPedido = texto(dados.tenantId, 64).toLowerCase();
@@ -150,7 +153,7 @@ function criarAuth({ persistencia = null, tenants = null, agora = () => new Date
     if (limitado(chave)) return { ok: false, erro: 'muitas_tentativas', aviso: 'Muitas tentativas. Aguarde alguns minutos e tente de novo.' };
     const usuario = await store.usuarioPorEmail(emailNorm(email));
     const senhaOk = verificarSenha(String(senha ?? ''), usuario?.senhaHash || HASH_DUMMY);
-    if (!usuario || !senhaOk || (papel && usuario.papel !== papel)) {
+    if (!usuario || !senhaOk || (papel && normalizarPapel(usuario.papel) !== normalizarPapel(papel))) {
       registrarFalha(chave);
       return { ok: false, erro: 'credenciais_invalidas', aviso: 'E-mail ou senha não conferem para este acesso.' };
     }
@@ -174,16 +177,17 @@ function criarAuth({ persistencia = null, tenants = null, agora = () => new Date
     if (token) await store.apagarSessao(hashSessao(token)).catch(() => {});
     return { ok: true };
   }
-  async function motoboysDoTenant(tenantId) {
+  async function entregadoresDoTenant(tenantId) {
     const todos = await store.listarUsuarios();
-    return todos.filter((u) => u.papel === 'motoboy' && (!u.tenantId || u.tenantId === tenantId))
+    return todos.filter((u) => normalizarPapel(u.papel) === 'entregador' && (!u.tenantId || u.tenantId === tenantId))
       .map((u) => ({ id: u.id, nome: u.nome, telefone: u.telefone, veiculo: u.veiculo, placa: u.placa, tenantId: u.tenantId }));
   }
-  async function motoboyPorId(id) {
+  async function entregadorPorId(id) {
     const u = await store.usuarioPorId(id);
-    return u && u.papel === 'motoboy' ? visaoUsuario(u) : null;
+    return u && normalizarPapel(u.papel) === 'entregador' ? visaoUsuario(u) : null;
   }
-  return { cadastrar, login, logout, usuarioDaSessao, motoboysDoTenant, motoboyPorId, PAPEIS };
+  return { cadastrar, login, logout, usuarioDaSessao, entregadoresDoTenant, entregadorPorId,
+    motoboysDoTenant: entregadoresDoTenant, motoboyPorId: entregadorPorId, PAPEIS, normalizarPapel };
 }
 
-module.exports = { criarAuth, hashSenha, verificarSenha, PAPEIS };
+module.exports = { criarAuth, hashSenha, verificarSenha, PAPEIS, normalizarPapel };

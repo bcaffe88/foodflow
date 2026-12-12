@@ -49,7 +49,7 @@ calcula é o código.
 2. **Pix real**: implementar `criarCobranca` num PSP/banco e ligar o webhook
    do provedor em `confirmar_pagamento`.
 3. **Núcleo foodflow**: trocar catálogo em memória pelo banco multi-tenant
-   (cardápio, pedidos, painel cozinha/motoboy/admin) e persistir carrinho,
+   (cardápio, pedidos, painel cozinha/entregador/admin) e persistir carrinho,
    pedidos e idempotência.
 4. **LLM com ferramentas**: a IA recebe as funções acima como tools; system
    prompt com tom do restaurante e regra de nunca inventar preço.
